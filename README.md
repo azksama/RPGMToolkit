@@ -4,7 +4,7 @@ Mod intégré pour RPG Maker XP, VX, VX Ace, MV et MZ, éditeur WOLF pour Winlat
 
 La 1.11.1 ajoute **Équipements → Forcer le retrait** et conserve les traductions, les destinations et les réglages après relance. Depuis la 1.10.0, ouvrez **Réglages → Application → Vérifier**, puis mettez le mod à jour dans le dossier du jeu. [Notes de version](https://github.com/azksama/RPGMToolkit/releases/tag/v1.11.1).
 
-**Installation Android.** Lors du test, la 1.10.0 a téléchargé la 1.11.0 automatiquement. Google Play Protect a ensuite bloqué l’installation après analyse. Si Android affiche cette alerte, conservez la version installée. [Résultat du test](android/VALIDATION.md#validation-1110).
+**Installation Android.** Sur l’émulateur Google Play, la 1.11.0 a téléchargé automatiquement la 1.11.1. Play Protect a autorisé l’installation après analyse et Android a confirmé la mise à jour. [Résultat du test](android/VALIDATION.md#validation-1111).
 
 Le [guide WOLF](wolf/README.md) décrit le menu flottant, les profils d’objets/HP/stats et les formats pris en charge. Les dossiers RPG Maker peuvent contenir directement `js/` et `data/`, sans `www/`, ou se trouver dans des sous-dossiers comme `Data/`.
 

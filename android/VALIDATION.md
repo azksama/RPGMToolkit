@@ -7,6 +7,10 @@
 
 Les tests du module vérifient également la migration du stockage 1.11.0, la restauration du dernier emplacement, le chargement d’une ancienne partie après suppression d’un alias et le retour au sac des équipements secondaires. Le banc Ruby couvre XP, VX et VX Ace en deux dimensions d’écran. Les essais sur des jeux réels sous JoiPlay et Winlator restent à faire.
 
+Après publication, la 1.11.0 a téléchargé automatiquement la mise à jour dans l’émulateur. Après confirmation, Play Protect a retourné `SAFE` et affiché « This app looks safe ». Android a installé la 1.11.1 (code 1011001). L’empreinte SHA-256 de l’APK téléchargé est `17b88a241826d921ca4746283a326b0051b47ad821ab1a7143881d2784035005`. [Analyse Android de la 1.11.1](../docs/screenshots/1.11.1/play-protect.png).
+
+Depuis cet installateur mis à jour, la sélection du dossier d’un jeu de test MZ et la commande **Installer / mettre à jour** ont déposé un module identique à `plugin/RPGMToolkit.js` octet pour octet.
+
 # Validation 1.11.0
 
 22 novembre 2026. Dans la WebView d’Android Emulator, le test du module embarqué ouvre **Toolbox → Équipements**, crée et équipe un arc, le retire et vérifie le contenu du sac ainsi que le retour au menu.
