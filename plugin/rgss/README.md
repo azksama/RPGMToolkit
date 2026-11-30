@@ -1,4 +1,4 @@
-# RPGM Toolkit RGSS — 1.11.0
+# RPGM Toolkit RGSS — 1.11.1
 
 | Moteur | Scripts | Archive standard |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ Dans **Toolbox → Équipements**, choisissez un personnage, puis un emplacement
 
 ## Traductions
 
-Les alias anglais et préférences sont enregistrés dans `RPGMToolkit-settings.dat` dans le dossier du jeu. Les noms originaux ne changent pas. L’import/export TSV utilise `RPGMToolkit-translations.tsv` ; les alias peuvent aussi être saisis dans le menu Traductions.
+Les alias, les destinations et les réglages sont enregistrés dans `RPGMToolkit-settings.dat` à côté des sauvegardes du jeu. Le fichier précédent sert de copie de secours. Les parties enregistrées emportent aussi ces préférences. L’import et l’export des traductions passent par `RPGMToolkit-translations.tsv`.
 
 MyMemory nécessite un runtime disposant de `net/http`, `json`, `openssl` et des certificats HTTPS. Les runtimes RGSS sans ces bibliothèques utilisent l’import TSV ou la saisie manuelle. Une traduction lancée continue panneau fermé ; quitter le jeu interrompt les requêtes restantes. Les résultats déjà enregistrés sont conservés.
 

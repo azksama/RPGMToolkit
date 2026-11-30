@@ -1,8 +1,8 @@
 # RPGM Toolkit
 
-Mod intégré pour RPG Maker XP, VX, VX Ace, MV et MZ, éditeur WOLF pour Winlator et installateur Android **Rust + Tauri 2**, version **1.11.0**.
+Mod intégré pour RPG Maker XP, VX, VX Ace, MV et MZ, éditeur WOLF pour Winlator et installateur Android **Rust + Tauri 2**, version **1.11.1**.
 
-La version stable 1.11.0 ajoute **Toolbox → Équipements**. Depuis la 1.10.0, ouvrez **Réglages → Application → Vérifier** pour la voir. La mise à jour automatique a été introduite en 1.10.0. [Notes de version](https://github.com/azksama/RPGMToolkit/releases/tag/v1.11.0).
+La 1.11.1 ajoute **Équipements → Forcer le retrait** et conserve les traductions, les destinations et les réglages après relance. Depuis la 1.10.0, ouvrez **Réglages → Application → Vérifier**, puis mettez le mod à jour dans le dossier du jeu. [Notes de version](https://github.com/azksama/RPGMToolkit/releases/tag/v1.11.1).
 
 **Installation Android.** Lors du test, la 1.10.0 a téléchargé la 1.11.0 automatiquement. Google Play Protect a ensuite bloqué l’installation après analyse. Si Android affiche cette alerte, conservez la version installée. [Résultat du test](android/VALIDATION.md#validation-1110).
 

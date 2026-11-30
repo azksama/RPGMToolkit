@@ -1,5 +1,11 @@
 # Versions
 
+## 1.11.1 — Retrait forcé et préférences
+
+- **Forcer le retrait** rend une pièce verrouillée au sac sur XP, VX, VX Ace, MV et MZ. Sur WOLF, la commande vide directement l’emplacement associé dans le profil.
+- Après relance, RPG Maker retrouve les traductions, les destinations, le dernier emplacement, les favoris et les réglages dans son espace de sauvegarde. Les anciennes préférences encore accessibles sont migrées.
+- WOLF conserve une copie privée des traductions, des réglages et du profil pour chaque dossier de jeu.
+
 ## 1.11.0 — Équipements
 
 - Équiper et déséquiper les membres de l’équipe sur XP, VX, VX Ace, MV et MZ. Rechercher une arme ou une armure compatible, en créer un exemplaire ou modifier le stock.

@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
+import android.util.AtomicFile
 import android.view.*
 import android.webkit.*
 import android.widget.FrameLayout
@@ -42,6 +43,7 @@ class WolfOverlayService : Service() {
     private lateinit var storage: WolfStorage
     private lateinit var transport: WolfTransport
     private lateinit var gameFiles: androidx.documentfile.provider.DocumentFile
+    private lateinit var preferenceDirectory: File
     private var bootstrap="{}"
     private var ready=false
     private var showWhenReady=false
@@ -92,7 +94,9 @@ class WolfOverlayService : Service() {
         require(hash(catalogText)==marker.getString("catalogSha256")) { "Catalogue WOLF modifié." }
         val catalog=JSONArray(catalogText);require(catalog.length() in 1..WolfStorage.MAX_CATALOG_ENTRIES) { "Catalogue WOLF vide ou invalide." }
         transport=WolfTransport(storage,own,BooleanArray(catalog.length()) { catalog.getJSONObject(it).getBoolean("string") })
-        bootstrap=JSONObject().put("project",hash(root.uri.toString())).put("title",root.name).put("catalog",catalog).put("version",marker.getString("version")).toString()
+        val project = hash(root.uri.toString())
+        preferenceDirectory = File(filesDir, "wolf-preferences/$project")
+        bootstrap=JSONObject().put("project",project).put("title",root.name).put("catalog",catalog).put("version",marker.getString("version")).toString()
     }
     private fun initialize() {
         val root=WolfSession.root ?: error("Dossier WOLF absent.")
@@ -206,6 +210,25 @@ class WolfOverlayService : Service() {
         WolfSession.root=null;super.onDestroy()
     }
     inner class NativeBridge {
+        private fun preferenceFile(kind: String): AtomicFile {
+            require(kind == "toolkit" || kind == "profile")
+            return AtomicFile(File(preferenceDirectory, "$kind.json"))
+        }
+        @JavascriptInterface fun readPreferences(kind: String): String? = try {
+            preferenceFile(kind).openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: java.io.FileNotFoundException) { null }
+        @JavascriptInterface fun writePreferences(kind: String, json: String): Boolean = try {
+            val file = preferenceFile(kind)
+            val stream = file.startWrite()
+            try {
+                stream.write(json.toByteArray(Charsets.UTF_8))
+                file.finishWrite(stream)
+                true
+            } catch (e: Exception) {
+                file.failWrite(stream)
+                false
+            }
+        } catch (_: Exception) { false }
         @JavascriptInterface fun bootstrap()=bootstrap
         @JavascriptInterface fun saves(): String = try {
             JSONArray(gameFiles.listFiles().filter {it.isFile && it.name?.matches(Regex("toolkit-save-[0-9]{1,6}\\.sav"))==true && it.length()>0}.sortedByDescending {it.lastModified()}.take(100).map {JSONObject().put("name",it.name).put("date",it.lastModified())}).toString()

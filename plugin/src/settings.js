@@ -1,4 +1,5 @@
 var toolkitEnglish = {
+    'Forcer le retrait':'Force unequip','Échec de l’enregistrement des préférences du jeu.':'Could not save Toolkit preferences for this game.',
     'Équipements':'Equipment','Armes et armures par personnage':'Weapons and armor by party member',
     'Emplacements équipés':'Equipment slots','Emplacement d’arme':'Weapon slot','Emplacement d’armure':'Armor slot',
     'Valeur de l’emplacement vide':'Empty slot value','ID d’équipement dans le jeu (facultatif)':'In-game equipment ID (optional)',

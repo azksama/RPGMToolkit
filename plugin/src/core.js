@@ -1,5 +1,5 @@
 /* Runtime adapter. ES5 syntax for RPG Maker MV and MZ. */
-function createToolkitRuntime(g, storage) {
+function createToolkitRuntime(g, storage, store, onStorageError) {
     'use strict';
     var host = g.ToolkitHost;
     var kinds = host ? host.kinds : ['variables', 'switches', 'items', 'weapons', 'armors', 'actors', 'skills', 'states', 'selfSwitches'];
@@ -19,13 +19,46 @@ function createToolkitRuntime(g, storage) {
     }
     var project = hash(host ? host.projectId : String(g.location && g.location.pathname || '') + '|' + (g.$dataSystem && g.$dataSystem.gameTitle || ''));
     var storageKey = 'rpgm-toolkit-v1:' + project;
+    var system = g.$dataSystem || {}, revision = -1, latestJson = null, durableRevision = -1;
+    var gameKey = hash(JSON.stringify([g.Utils && g.Utils.RPGMAKER_NAME || '', system.gameTitle || '', system.advanced && system.advanced.gameId || '']));
+    function writeGame(json) {
+        if (!store || !store.writable()) return;
+        var stamp = revision;
+        try {
+            var result = store.write(json);
+            storageWarning = !result;
+            if (result && typeof result.then === 'function') result.then(function() {
+                if (stamp === revision) storageWarning = false;
+            }, function() {
+                if (stamp === revision) {
+                    storageWarning = true;
+                    if (onStorageError) onStorageError();
+                }
+            });
+        } catch (error) { storageWarning = true; }
+    }
     function savePrefs() {
-        try { storage.setItem(storageKey, JSON.stringify(prefs)); storageWarning = false; }
+        revision = Math.max(Date.now(), revision + 1);
+        prefs.revision = revision;
+        var json = JSON.stringify(prefs);
+        if (store) store.remember(json);
+        try { storage.setItem(storageKey, json); storageWarning = false; }
         catch (e) { storageWarning = true; }
+        writeGame(json);
     }
     function validAlias(a) { return a && typeof a.original === 'string' && typeof a.english === 'string' && a.original.length <= 2000 && a.english.length <= 2000; }
-    try {
-        var saved = JSON.parse(storage.getItem(storageKey) || '{}');
+    function restore(json, fromGame) {
+        if (typeof json !== 'string' || !json) return;
+        var saved;
+        try { saved = JSON.parse(json); } catch (e) { return; }
+        if (!saved || typeof saved !== 'object' || !(saved.aliases || saved.settings || saved.favorites || saved.travel || typeof saved.english === 'boolean')) return;
+        var stamp = saved.revision || 0;
+        if (typeof stamp !== 'number' || !isFinite(stamp) || stamp < 0 || stamp > 9007199254740990) return;
+        if (fromGame && fromGame !== 'slot') durableRevision = Math.max(durableRevision, stamp);
+        if (stamp <= revision) return;
+        revision = stamp;
+        latestJson = json;
+        prefs.revision = stamp;
         var settings = saved.settings || {};
         if (['fr','en'].indexOf(settings.language) >= 0) prefs.settings.language = settings.language;
         if ([12,13,15,17].indexOf(settings.fontSize) >= 0) prefs.settings.fontSize = settings.fontSize;
@@ -39,9 +72,30 @@ function createToolkitRuntime(g, storage) {
         if (saved.travel) { prefs.travel.places = (Array.isArray(saved.travel.places) ? saved.travel.places : []).filter(place).slice(0,100); prefs.travel.last = place(saved.travel.last) ? saved.travel.last : null; }
         if (typeof saved.english === 'boolean') prefs.english = saved.english;
         if (/^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(saved.source || '')) prefs.source = saved.source;
+        prefs.favorites = {}; prefs.aliases = {};
         Object.keys(saved.favorites || {}).slice(0, 50000).forEach(function(k) { if (/^[a-zA-Z]+:[0-9]+(?:\.[0-9]+\.[A-D])?$/.test(k)) prefs.favorites[k] = !!saved.favorites[k]; });
         Object.keys(saved.aliases || {}).forEach(function(k) { if (/^[a-zA-Z]+:[0-9]+(?:\.[0-9]+\.[A-D])?$/.test(k) && validAlias(saved.aliases[k])) prefs.aliases[k] = saved.aliases[k]; });
-    } catch (e) { storageWarning = true; }
+        if (store) store.remember(json);
+        if (fromGame) {
+            storageWarning = false;
+            try { storage.setItem(storageKey, json); } catch (e) { /* The game holds this copy. */ }
+        }
+    }
+    try { restore(storage.getItem(storageKey), false); }
+    catch (e) { storageWarning = true; }
+    if (store) {
+        var connected = false;
+        store.connect(gameKey, function(json, source) {
+            var previous = revision;
+            restore(json, source);
+            if (connected && source === 'slot' && revision > previous) writeGame(json);
+        });
+        connected = true;
+        if (latestJson && revision > durableRevision && store.writable()) {
+            if (revision === 0) savePrefs();
+            else writeGame(latestJson);
+        }
+    }
     function ensureSession() {
         var current = host ? host.session : g.$gameVariables;
         if (session !== current) { removeHooks(); frozen = {}; session = current; history = []; redo = []; log = []; baseline = {}; cache = {}; }
@@ -351,6 +405,54 @@ function createToolkitRuntime(g, storage) {
             if (count + copies > g.$gameParty.maxItems(piece)) throw new Error('Le sac est plein pour l’équipement à retirer.');
         });
     }
+    function forceUnequip(id, slot) {
+        ensureSession();
+        var party = g.$gameParty, a = actor(id);
+        if (party.inBattle()) throw new Error('Équipement disponible hors combat.');
+        slot = integer(slot, 0, a.equipSlots().length - 1);
+        var before = a.equips().slice(), old = before[slot];
+        if (!old) return false;
+        checkGearReturns(a, before, slot, null);
+        var stock = [];
+        before.forEach(function(piece, i) {
+            if (piece && before.indexOf(piece) === i) stock.push({piece:piece, count:party.numItems(piece)});
+        });
+        function setSlot(i, piece) {
+            var handle = a._equips && a._equips[i];
+            if (handle && typeof handle.setObject === 'function') handle.setObject(piece);
+            else if (typeof a.forceChangeEquip === 'function') a.forceChangeEquip(i, piece);
+            else a.changeEquip(i, piece);
+        }
+        function setStock(entry, count) {
+            var delta = count - party.numItems(entry.piece);
+            if (delta) party.gainItem(entry.piece, delta, false);
+            if (party.numItems(entry.piece) !== count) throw new Error('Le moteur a refusé l’ajout au sac.');
+        }
+        try {
+            setSlot(slot, null);
+            if (a.refresh) a.refresh();
+            var after = a.equips();
+            if (after[slot] || after.some(function(piece, i) { return piece && piece !== before[i]; }))
+                throw new Error('Le moteur a refusé cet équipement.');
+            stock.forEach(function(entry) {
+                var net = before.filter(function(piece) { return piece === entry.piece; }).length -
+                    after.filter(function(piece) { return piece === entry.piece; }).length;
+                if (net) {
+                    var rec = gearRecord(entry.piece);
+                    if (rec && frozen[rec.key]) throw new Error('Libérez la quantité figée avant cet échange.');
+                    if (entry.count + net > party.maxItems(entry.piece)) throw new Error('Le sac est plein pour l’équipement à retirer.');
+                    setStock(entry, entry.count + net);
+                }
+            });
+        } catch (error) {
+            before.forEach(function(piece, i) { if (a.equips()[i] !== piece) setSlot(i, piece); });
+            if (a.refresh) a.refresh();
+            stock.forEach(function(entry) { setStock(entry, entry.count); });
+            throw error;
+        }
+        history = []; redo = []; note(a.name() + ' · équipement', old.name, '—', false);
+        return true;
+    }
     function equip(id, slot, entry, grantMissing) {
         ensureSession();
         if (g.$gameParty.inBattle()) throw new Error('Équipement disponible hors combat.');
@@ -423,7 +525,7 @@ function createToolkitRuntime(g, storage) {
         editable: editable, setMany: setMany, freezeMany: freezeMany, enforceFrozen: enforceFrozen,
         isFrozen: function(r) { ensureSession(); return host ? host.frozen(r) : !!frozen[r.key]; }, frozenCount: function() { ensureSession(); return host ? host.frozenCount() : Object.keys(frozen).length; },
         search: search, printable: printable, integer: integer, setValue: setValue, gold: gold, actor: actor, actorAction: actorAction, equip: equip,
-        gearRecord: gearRecord, gearFits: gearFits,
+        gearRecord: gearRecord, gearFits: gearFits, forceUnequip: forceUnequip,
         undo: function() { undoAction(false); }, redo: function() { undoAction(true); },
         canUndo: function() { ensureSession(); return history.length > 0; }, canRedo: function() { ensureSession(); return redo.length > 0; },
         log: function() { ensureSession(); return log; }, capture: capture, changed: changed,

@@ -71,7 +71,7 @@ Les demandes partent par trois au maximum, sans délai artificiel, avec dédupli
 
 MyMemory est disponible sans clé, sous réserve de son service et de ses quotas. La limite par nom est de **500 octets** ; le quota de caractères est imposé par le service. Les erreurs réseau, délais et quotas sont affichés ; aucun contournement de quota n’est effectué. Voir les [spécifications](https://mymemory.translated.net/doc/spec.php) et les [limites du service](https://mymemory.translated.net/doc/usagelimits.php). Une traduction automatique de noms internes peut être approximative ; corrigez l’alias si nécessaire.
 
-Le cache est conservé dans le stockage local du navigateur/NW.js, séparément pour chaque chemin de jeu et titre. Il ne s’ajoute pas à la sauvegarde du jeu. Un renommage du jeu ou son déplacement peut changer la clé de stockage ; exportez votre dictionnaire pour le transférer. Si le stockage est interdit ou saturé, les traductions restent en mémoire pendant la session et un message invite à les exporter.
+Les traductions, les favoris, les réglages et les points de téléportation sont enregistrés automatiquement pour chaque jeu. Sur MV/MZ, le Toolkit utilise le dossier des sauvegardes ou les options du jeu et joint une copie aux parties enregistrées. Les préférences de la 1.11.0 encore accessibles sont reprises au premier lancement.
 
 ### Dictionnaires JSON
 
@@ -147,7 +147,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install-RPGMToolkit.ps
 - Cible : **MV 1.x / MZ**, rendu HTML/NW.js standard. Pas de dépendance au gestionnaire de fenêtres de l’un des deux moteurs.
 - Le panneau s’ouvre sur la carte ou pendant un combat, après démarrage de la scène. Il ne s’ouvre pas au titre ou dans les menus du jeu.
 - Les valeurs de variables structurées (objets/tableaux) sont en lecture seule. Les nombres modifiés doivent être entiers. Le moteur MV/MZ restitue certaines valeurs falsy, dont une chaîne vide, comme `0` : le panneau affiche la valeur effectivement retournée par le moteur.
-- Les quantités respectent `maxItems` et l’or respecte `maxGold`. La diminution du sac ne retire pas l’équipement porté. Les emplacements verrouillés et restrictions d’équipement du moteur sont respectés.
+- Les quantités respectent `maxItems` et l’or respecte `maxGold`. Dans **Équipements**, **Forcer le retrait** rend au sac une pièce verrouillée si la pile peut la recevoir.
 - Aucun contournement de chiffrement/protection, modification d’archive ou injection mémoire. Le jeu doit exposer son dossier `js/plugins` standard et permettre les plugins.
 - Les extensions de moteur (inventaires personnalisés, scènes de carte remplacées, contrôles ou règles modifiées) peuvent nécessiter une adaptation. Un événement peut réécrire une valeur dès que le jeu reprend.
 - Tests réussis sur les classes officielles MV, sur des scénarios d’interface simulés MV/MZ et sur l’installateur Windows. **Aucun jeu réel de l’utilisateur ni runtime MZ complet n’a été fourni pour une validation de bout en bout.** Voir `VALIDATION.md`.

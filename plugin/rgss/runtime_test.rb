@@ -189,7 +189,15 @@ Dir.mktmpdir('rgss-test') do |dir|
   check(!RPGMToolkit.equip_gear(a,0,sword,true) && RPGMToolkit.value(sword)==4,'idempotent equip')
   a.locked=true
   begin; RPGMToolkit.equip_gear(a,0,nil); raise 'lock ignored'; rescue RuntimeError => e; check(e.message==RPGMToolkit.t(:locked),'equipment lock'); end
-  a.locked=false; a.refuse=true
+  a.refuse=true
+  stock=RPGMToolkit.value(sword)
+  RPGMToolkit.equip_gear(a,0,nil,false,true)
+  check(RPGMToolkit.worn_gear(a)[0].nil? && RPGMToolkit.value(sword)==stock+1,'forced removal of cursed item')
+  check(!RPGMToolkit.equip_gear(a,0,nil,false,true) && RPGMToolkit.value(sword)==stock+1,'force on empty slot')
+  check(a.locked,'lock preserved')
+  a.locked=false; a.refuse=false
+  RPGMToolkit.equip_gear(a,0,sword)
+  a.refuse=true
   begin; RPGMToolkit.equip_gear(a,0,greatsword,true); raise 'refusal ignored'; rescue RuntimeError => e; check(e.message==RPGMToolkit.t(:gear_denied),'gear refusal'); end
   check(RPGMToolkit.value(greatsword)==0 && RPGMToolkit.value(sword)==4,'refund on refusal')
   a.refuse=false; RPGMToolkit.equip_gear(a,1,shield)
@@ -268,6 +276,17 @@ Dir.mktmpdir('rgss-test') do |dir|
   RPGMToolkit.instance_variable_set(:@prefs,nil)
   check(RPGMToolkit.prefs['places'][0][0]=='Home','saved location persists')
   check(RPGMToolkit.prefs['last_location'][2]==1,'last location persists')
+  $game_system=Object.new
+  RPGMToolkit.instance_variable_set(:@prefs,nil)
+  RPGMToolkit.prefs['language']='en'
+  RPGMToolkit.persist
+  saved_system=Marshal.dump($game_system)
+  file=RPGMToolkit.preference_path
+  check(File.file?(file+'.bak'),'previous preferences kept')
+  File.open(file,'wb') { |f| f.write('incomplete') }
+  RPGMToolkit.instance_variable_set(:@prefs,nil)
+  $game_system=Marshal.load(saved_system)
+  check(RPGMToolkit.prefs['language']=='en' && RPGMToolkit.prefs['places'][0][0]=='Home','game save restores newer preferences after an interrupted write')
   $game_variables=Game_Variables.new; RPGMToolkit.tick; check(RPGMToolkit.frozen.empty?&&!RPGMToolkit.god,'new game isolation')
   puts "RGSS#{ENGINE}: runtime, persistence, controls and geometry passed"
  end

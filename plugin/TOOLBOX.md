@@ -19,13 +19,15 @@ Dans **Toolbox → Équipements**, choisissez le personnage et son emplacement. 
 
 La recherche accepte le nom ou `#ID`. Le filtre de stock affiche les pièces disponibles. Sur MV/MZ, les écarts de paramètres comparent la pièce proposée à la pièce portée. Le jeu détermine les emplacements et les objets autorisés pour chaque personnage.
 
+**Forcer le retrait** remet aussi une pièce verrouillée dans le sac. Cette action s’applique une fois, sur l’emplacement sélectionné, hors combat. Si la pile est pleine ou figée, libérez une place ou défigez la quantité avant le retrait.
+
 ## Traduction et conservation
 
 MyMemory reçoit uniquement les noms, jamais les valeurs des variables. Les demandes sont explicites, avec trois requêtes simultanées au maximum. Les noms identiques sont regroupés dans une opération, et les alias existants sont ignorés. La limite du service reste de 500 octets par nom ; un nom trop long doit recevoir un alias manuel avant de relancer l’opération. Le quota et la vitesse du service restent indépendants du Toolkit.
 
 Chaque groupe traduit est immédiatement enregistré dans le stockage local du jeu. Fermer le panneau laisse la traduction continuer pendant le jeu. **Arrêter** annule les requêtes en cours. Fermer le jeu ou charger une autre partie interrompt le traitement. Les résultats déjà reçus sont conservés. Relancer **Tout traduire** reprend uniquement les noms manquants, y compris après fermeture du jeu. Le téléchargement ne reprend pas automatiquement sans clic.
 
-Les alias sont indépendants de la sauvegarde de partie et ne changent que l’affichage du Toolkit. Ils restent disponibles après fermeture tant que le jeu utilise le même stockage navigateur (origine, chemin et titre). Effacer les données de JoiPlay, changer d’origine/port de lancement ou déplacer le jeu peut rendre ce stockage indisponible. **Exporter les traductions** permet d’en garder une copie et **Importer un dictionnaire JSON** de les restaurer. Si le stockage est plein ou bloqué, l’interface le signale : exportez les résultats encore en mémoire.
+Le Toolkit enregistre les traductions, les favoris, les réglages et les destinations dans le dossier des sauvegardes si le lecteur y donne accès, ou avec les options du jeu. Les sauvegardes de partie contiennent aussi une copie datée. Au chargement, le Toolkit retient la plus récente. Les préférences des versions précédentes sont reprises si leur stockage est encore accessible. Le dictionnaire peut aussi être exporté ou importé en JSON.
 
 MyMemory n’est pas obligatoire pour les dictionnaires : **Exporter les noms à traduire** puis importer le JSON complété permet de traduire ailleurs. Cette version ne fournit pas encore de connexion directe à DeepL ou LibreTranslate.
 

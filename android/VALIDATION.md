@@ -1,3 +1,12 @@
+# Validation 1.11.1
+
+30 novembre 2026. Sur Android Emulator Google Play API 36.1, deux tests d’instrumentation exercent le module embarqué dans une WebView.
+
+- Le retrait ordinaire est désactivé sur un emplacement verrouillé. **Forcer le retrait** vide l’emplacement et ajoute un seul exemplaire au sac.
+- Une première WebView traduit une variable et enregistre une destination. Après destruction de cette WebView, une seconde recharge les options du jeu depuis le disque avec un autre port et retrouve les deux valeurs.
+
+Les tests du module vérifient également la migration du stockage 1.11.0, la restauration du dernier emplacement, le chargement d’une ancienne partie après suppression d’un alias et le retour au sac des équipements secondaires. Le banc Ruby couvre XP, VX et VX Ace en deux dimensions d’écran. Les essais sur des jeux réels sous JoiPlay et Winlator restent à faire.
+
 # Validation 1.11.0
 
 22 novembre 2026. Dans la WebView d’Android Emulator, le test du module embarqué ouvre **Toolbox → Équipements**, crée et équipe un arc, le retire et vérifie le contenu du sac ainsi que le retour au menu.

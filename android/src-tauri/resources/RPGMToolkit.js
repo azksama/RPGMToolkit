@@ -1,6 +1,6 @@
 /*:
  * @target MZ
- * @plugindesc v1.11.0 (MV/MZ) — Variables, inventaire, acteurs et traductions anglaises.
+ * @plugindesc v1.11.1 (MV/MZ) — Variables, inventaire, acteurs et traductions anglaises.
  * @author RPGM Toolkit
  *
  * @param Hotkey
@@ -34,7 +34,7 @@
  * @text Fermer le Toolkit
  *
  * @help
- * RPGM Toolkit 1.11.0 — RPG Maker MV 1.x / MZ
+ * RPGM Toolkit 1.11.1 — RPG Maker MV 1.x / MZ
  * Copiez ce fichier dans js/plugins, puis activez RPGMToolkit en dernier
  * dans le gestionnaire de plugins. Chargez une partie et appuyez sur F6.
  * Toolbox ouvre le menu global. Choisissez Éditeurs ou un outil de jeu.
@@ -64,8 +64,106 @@
 (function(g) {
 "use strict";
 if (g.RPGMToolkit) return;
+/* Keep Toolkit preferences with the game's own storage across player launches. */
+function createToolkitPreferenceStore(g) {
+    if (g.ToolkitHost) return null;
+    var config = g.ConfigManager, saves = g.DataManager, engine = g.StorageManager;
+    var entries = {}, loadedSlot = null, key, current, restore, file, fs, pendingConfig, queuedConfig;
+    var field = 'rpgmToolkitPreferences';
+    function hook(object, method, after) {
+        if (!object || typeof object[method] !== 'function') return;
+        var original = object[method];
+        object[method] = function(data) {
+            var result = original.apply(this, arguments);
+            after(data, result);
+            return result;
+        };
+    }
+    hook(config, 'applyData', function(data) {
+        if (data && data[field] && typeof data[field] === 'object') entries = data[field];
+        if (restore && entries[key]) restore(entries[key], 'config');
+    });
+    hook(config, 'makeData', function(_, data) {
+        if (current) entries[key] = current;
+        if (data && Object.keys(entries).length) {
+            data[field] = {};
+            Object.keys(entries).forEach(function(id) {
+                if (/^[a-f0-9]{1,8}$/.test(id)) data[field][id] = entries[id];
+            });
+        }
+    });
+    hook(saves, 'extractSaveContents', function(data) {
+        loadedSlot = data && data[field];
+        if (restore && loadedSlot && loadedSlot.key === key) restore(loadedSlot.json, 'slot');
+    });
+    hook(saves, 'makeSaveContents', function(_, data) {
+        if (data && current) data[field] = {key:key, json:current};
+    });
+    // MZ's ConfigManager.save does not return its asynchronous write. Order config
+    // writes so an older translation or a concurrent options save cannot win.
+    if (config && engine && typeof engine.saveObject === 'function') {
+        var originalSave = engine.saveObject;
+        engine.saveObject = function(name, data) {
+            if (name !== 'config') return originalSave.apply(this, arguments);
+            var self = this, args = arguments;
+            function write() { return originalSave.apply(self, args); }
+            var operation = pendingConfig ? pendingConfig.then(write, write) : write();
+            var tail = Promise.resolve(operation);
+            pendingConfig = tail;
+            function done() { if (pendingConfig === tail) pendingConfig = null; }
+            tail.then(done, done);
+            return operation;
+        };
+    }
+    var canSaveConfig = config && typeof config.save === 'function' &&
+        typeof config.makeData === 'function' && typeof config.applyData === 'function';
+    function saveConfig() {
+        queuedConfig = null;
+        var result = config.save();
+        return pendingConfig || result || true;
+    }
+    return {
+        connect:function(id, receive) {
+            key = id;
+            restore = receive;
+            var dir = engine && (engine.fileDirectoryPath || engine.localFileDirectoryPath);
+            var modules = g.require || (typeof require === 'function' && require);
+            if (dir && modules) {
+                try {
+                    var directory = dir.call(engine);
+                    if (directory) {
+                        fs = modules('fs');
+                        file = modules('path').join(directory, 'RPGMToolkit-' + key + '.json');
+                        if (fs.existsSync(file)) receive(fs.readFileSync(file, 'utf8'), 'file');
+                    }
+                } catch (e) { /* An alternate save backend may still be available. */ }
+            }
+            if (entries[key]) receive(entries[key], 'config');
+            if (loadedSlot && loadedSlot.key === key) receive(loadedSlot.json, 'slot');
+        },
+        remember:function(json) { current = json; },
+        writable:function() { return !!file || !!canSaveConfig; },
+        write:function(json) {
+            current = json;
+            if (file) {
+                try {
+                    var directory = (engine.fileDirectoryPath || engine.localFileDirectoryPath).call(engine);
+                    if (!fs.existsSync(directory)) fs.mkdirSync(directory);
+                    fs.writeFileSync(file + '.tmp', json, 'utf8');
+                    fs.renameSync(file + '.tmp', file);
+                    return true;
+                } catch (e) { if (!canSaveConfig) throw e; }
+            }
+            if (!canSaveConfig) return false;
+            if (!pendingConfig) return saveConfig();
+            if (!queuedConfig) queuedConfig = pendingConfig.then(saveConfig, saveConfig);
+            return queuedConfig;
+        }
+    };
+}
+
 /* Runtime adapter. ES5 syntax for RPG Maker MV and MZ. */
-function createToolkitRuntime(g, storage) {
+function createToolkitRuntime(g, storage, store, onStorageError) {
     'use strict';
     var host = g.ToolkitHost;
     var kinds = host ? host.kinds : ['variables', 'switches', 'items', 'weapons', 'armors', 'actors', 'skills', 'states', 'selfSwitches'];
@@ -85,13 +183,46 @@ function createToolkitRuntime(g, storage) {
     }
     var project = hash(host ? host.projectId : String(g.location && g.location.pathname || '') + '|' + (g.$dataSystem && g.$dataSystem.gameTitle || ''));
     var storageKey = 'rpgm-toolkit-v1:' + project;
+    var system = g.$dataSystem || {}, revision = -1, latestJson = null, durableRevision = -1;
+    var gameKey = hash(JSON.stringify([g.Utils && g.Utils.RPGMAKER_NAME || '', system.gameTitle || '', system.advanced && system.advanced.gameId || '']));
+    function writeGame(json) {
+        if (!store || !store.writable()) return;
+        var stamp = revision;
+        try {
+            var result = store.write(json);
+            storageWarning = !result;
+            if (result && typeof result.then === 'function') result.then(function() {
+                if (stamp === revision) storageWarning = false;
+            }, function() {
+                if (stamp === revision) {
+                    storageWarning = true;
+                    if (onStorageError) onStorageError();
+                }
+            });
+        } catch (error) { storageWarning = true; }
+    }
     function savePrefs() {
-        try { storage.setItem(storageKey, JSON.stringify(prefs)); storageWarning = false; }
+        revision = Math.max(Date.now(), revision + 1);
+        prefs.revision = revision;
+        var json = JSON.stringify(prefs);
+        if (store) store.remember(json);
+        try { storage.setItem(storageKey, json); storageWarning = false; }
         catch (e) { storageWarning = true; }
+        writeGame(json);
     }
     function validAlias(a) { return a && typeof a.original === 'string' && typeof a.english === 'string' && a.original.length <= 2000 && a.english.length <= 2000; }
-    try {
-        var saved = JSON.parse(storage.getItem(storageKey) || '{}');
+    function restore(json, fromGame) {
+        if (typeof json !== 'string' || !json) return;
+        var saved;
+        try { saved = JSON.parse(json); } catch (e) { return; }
+        if (!saved || typeof saved !== 'object' || !(saved.aliases || saved.settings || saved.favorites || saved.travel || typeof saved.english === 'boolean')) return;
+        var stamp = saved.revision || 0;
+        if (typeof stamp !== 'number' || !isFinite(stamp) || stamp < 0 || stamp > 9007199254740990) return;
+        if (fromGame && fromGame !== 'slot') durableRevision = Math.max(durableRevision, stamp);
+        if (stamp <= revision) return;
+        revision = stamp;
+        latestJson = json;
+        prefs.revision = stamp;
         var settings = saved.settings || {};
         if (['fr','en'].indexOf(settings.language) >= 0) prefs.settings.language = settings.language;
         if ([12,13,15,17].indexOf(settings.fontSize) >= 0) prefs.settings.fontSize = settings.fontSize;
@@ -105,9 +236,30 @@ function createToolkitRuntime(g, storage) {
         if (saved.travel) { prefs.travel.places = (Array.isArray(saved.travel.places) ? saved.travel.places : []).filter(place).slice(0,100); prefs.travel.last = place(saved.travel.last) ? saved.travel.last : null; }
         if (typeof saved.english === 'boolean') prefs.english = saved.english;
         if (/^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(saved.source || '')) prefs.source = saved.source;
+        prefs.favorites = {}; prefs.aliases = {};
         Object.keys(saved.favorites || {}).slice(0, 50000).forEach(function(k) { if (/^[a-zA-Z]+:[0-9]+(?:\.[0-9]+\.[A-D])?$/.test(k)) prefs.favorites[k] = !!saved.favorites[k]; });
         Object.keys(saved.aliases || {}).forEach(function(k) { if (/^[a-zA-Z]+:[0-9]+(?:\.[0-9]+\.[A-D])?$/.test(k) && validAlias(saved.aliases[k])) prefs.aliases[k] = saved.aliases[k]; });
-    } catch (e) { storageWarning = true; }
+        if (store) store.remember(json);
+        if (fromGame) {
+            storageWarning = false;
+            try { storage.setItem(storageKey, json); } catch (e) { /* The game holds this copy. */ }
+        }
+    }
+    try { restore(storage.getItem(storageKey), false); }
+    catch (e) { storageWarning = true; }
+    if (store) {
+        var connected = false;
+        store.connect(gameKey, function(json, source) {
+            var previous = revision;
+            restore(json, source);
+            if (connected && source === 'slot' && revision > previous) writeGame(json);
+        });
+        connected = true;
+        if (latestJson && revision > durableRevision && store.writable()) {
+            if (revision === 0) savePrefs();
+            else writeGame(latestJson);
+        }
+    }
     function ensureSession() {
         var current = host ? host.session : g.$gameVariables;
         if (session !== current) { removeHooks(); frozen = {}; session = current; history = []; redo = []; log = []; baseline = {}; cache = {}; }
@@ -417,6 +569,54 @@ function createToolkitRuntime(g, storage) {
             if (count + copies > g.$gameParty.maxItems(piece)) throw new Error('Le sac est plein pour l’équipement à retirer.');
         });
     }
+    function forceUnequip(id, slot) {
+        ensureSession();
+        var party = g.$gameParty, a = actor(id);
+        if (party.inBattle()) throw new Error('Équipement disponible hors combat.');
+        slot = integer(slot, 0, a.equipSlots().length - 1);
+        var before = a.equips().slice(), old = before[slot];
+        if (!old) return false;
+        checkGearReturns(a, before, slot, null);
+        var stock = [];
+        before.forEach(function(piece, i) {
+            if (piece && before.indexOf(piece) === i) stock.push({piece:piece, count:party.numItems(piece)});
+        });
+        function setSlot(i, piece) {
+            var handle = a._equips && a._equips[i];
+            if (handle && typeof handle.setObject === 'function') handle.setObject(piece);
+            else if (typeof a.forceChangeEquip === 'function') a.forceChangeEquip(i, piece);
+            else a.changeEquip(i, piece);
+        }
+        function setStock(entry, count) {
+            var delta = count - party.numItems(entry.piece);
+            if (delta) party.gainItem(entry.piece, delta, false);
+            if (party.numItems(entry.piece) !== count) throw new Error('Le moteur a refusé l’ajout au sac.');
+        }
+        try {
+            setSlot(slot, null);
+            if (a.refresh) a.refresh();
+            var after = a.equips();
+            if (after[slot] || after.some(function(piece, i) { return piece && piece !== before[i]; }))
+                throw new Error('Le moteur a refusé cet équipement.');
+            stock.forEach(function(entry) {
+                var net = before.filter(function(piece) { return piece === entry.piece; }).length -
+                    after.filter(function(piece) { return piece === entry.piece; }).length;
+                if (net) {
+                    var rec = gearRecord(entry.piece);
+                    if (rec && frozen[rec.key]) throw new Error('Libérez la quantité figée avant cet échange.');
+                    if (entry.count + net > party.maxItems(entry.piece)) throw new Error('Le sac est plein pour l’équipement à retirer.');
+                    setStock(entry, entry.count + net);
+                }
+            });
+        } catch (error) {
+            before.forEach(function(piece, i) { if (a.equips()[i] !== piece) setSlot(i, piece); });
+            if (a.refresh) a.refresh();
+            stock.forEach(function(entry) { setStock(entry, entry.count); });
+            throw error;
+        }
+        history = []; redo = []; note(a.name() + ' · équipement', old.name, '—', false);
+        return true;
+    }
     function equip(id, slot, entry, grantMissing) {
         ensureSession();
         if (g.$gameParty.inBattle()) throw new Error('Équipement disponible hors combat.');
@@ -489,7 +689,7 @@ function createToolkitRuntime(g, storage) {
         editable: editable, setMany: setMany, freezeMany: freezeMany, enforceFrozen: enforceFrozen,
         isFrozen: function(r) { ensureSession(); return host ? host.frozen(r) : !!frozen[r.key]; }, frozenCount: function() { ensureSession(); return host ? host.frozenCount() : Object.keys(frozen).length; },
         search: search, printable: printable, integer: integer, setValue: setValue, gold: gold, actor: actor, actorAction: actorAction, equip: equip,
-        gearRecord: gearRecord, gearFits: gearFits,
+        gearRecord: gearRecord, gearFits: gearFits, forceUnequip: forceUnequip,
         undo: function() { undoAction(false); }, redo: function() { undoAction(true); },
         canUndo: function() { ensureSession(); return history.length > 0; }, canRedo: function() { ensureSession(); return redo.length > 0; },
         log: function() { ensureSession(); return log; }, capture: capture, changed: changed,
@@ -836,7 +1036,7 @@ function createToolkitTranslator(runtime, g) {
     return { translate: translate, cancel: cancel, busy: function() { return !!active; } };
 }
 
-var TOOLKIT_CSS = "/* Compact full-screen editor. No width-dependent sidebar or oversized touch theme. */\n.rt,.rt-launch { box-sizing:border-box; font:13px/1.4 system-ui,'Segoe UI',Arial,sans-serif; color:#eef0f4; text-align:left; letter-spacing:normal; }\n.rt *,.rt *::before,.rt *::after { box-sizing:border-box; }\n.rt { position:fixed; z-index:2147483001; inset:0; display:flex; padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px); background:#181a1f; user-select:text; }\n.rt[hidden],.rt [hidden],.rt-launch[hidden] { display:none !important; }\n.rt header,.rt main,.rt footer,.rt section,.rt aside,.rt nav { position:static; top:auto; right:auto; bottom:auto; left:auto; float:none; margin:0; }\n.rt button,.rt input,.rt select,.rt textarea { font:inherit; color:inherit; margin:0; touch-action:manipulation; }\n.rt button { cursor:pointer; border:1px solid #4f5663; border-radius:4px; background:#292d35; padding:4px 8px; min-height:30px; line-height:1.2; white-space:nowrap; }\n.rt button:hover { background:#363d49; }\n.rt button:disabled { opacity:.38; cursor:default; }\n.rt button:focus-visible,.rt input:focus-visible,.rt select:focus-visible,.rt textarea:focus-visible,.rt-launch:focus-visible { outline:2px solid #a9cafa; outline-offset:-2px; }\n.rt button[aria-pressed=true] { color:#b7d3fb; border-color:#799dcd; background:#2a3b53; }\n.rt .rt-primary { background:#91b8ee; color:#10223a; border-color:#91b8ee; font-weight:600; }\n.rt .rt-primary:hover { background:#b2cff7; color:#10223a; }\n.rt input:not([type=checkbox]),.rt select,.rt textarea { width:100%; min-width:0; border:1px solid #535c6c; border-radius:4px; background:#15171c; padding:4px 7px; min-height:30px; }\n.rt input::placeholder { color:#a9b2c1; opacity:1; }\n.rt input[type=checkbox] { width:16px; height:16px; accent-color:#91b8ee; flex-shrink:0; cursor:pointer; }\n.rt .rt-panel { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; min-width:0; overflow:hidden; background:#1e2127; }\n.rt .rt-header { flex-shrink:0; padding:5px 8px; border-bottom:1px solid #505764; background:#191c22; }\n.rt .rt-search-line { display:flex; gap:6px; align-items:center; }\n.rt .rt-search { flex:1; min-width:0; }\n.rt .rt-close { min-width:32px; width:32px; padding:0; flex-shrink:0; }\n.rt .rt-filter-line { display:flex; gap:6px; margin-top:5px; }\n.rt .rt-filter-line label { flex:1; min-width:0; }\n.rt .rt-filter-line select { padding-right:2px; }\n.rt .rt-main { display:flex; flex-direction:column; min-height:0; min-width:0; flex:1; overflow:hidden; }\n.rt .rt-bulkbar { display:flex; justify-content:space-between; gap:6px; align-items:center; min-height:30px; padding:0 6px; border-bottom:1px solid #444c59; background:#252932; font-size:11px; flex-shrink:0; }\n.rt .rt-page-check { display:flex; align-items:center; gap:6px; min-height:30px; cursor:pointer; }\n.rt #rt-bulk-actions { display:flex; gap:3px; }\n.rt #rt-bulk-actions button { min-height:26px; padding:3px 6px; font-size:11px; }\n.rt .rt-list { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; touch-action:pan-y; list-style:none; margin:0; padding:0; scrollbar-width:thin; }\n.rt .rt-row { display:flex; align-items:center; gap:4px; height:36px; min-height:36px; padding:2px 6px; border-bottom:1px solid #383f4b; }\n.rt .rt-row:nth-child(even) { background:#23272f; }\n.rt .rt-row.rt-frozen { box-shadow:inset 2px 0 #91b8ee; }\n.rt .rt-row-check { display:flex; align-items:center; justify-content:center; width:24px; height:32px; flex-shrink:0; cursor:pointer; }\n.rt .rt-select { display:flex; align-items:center; gap:6px; flex:1; min-width:0; text-align:left; border:0; background:transparent; padding:0 3px; height:30px; }\n.rt .rt-select:hover { background:transparent; }\n.rt .rt-row-id { color:#a8b3c4; font-size:10px; flex-shrink:0; max-width:64px; overflow:hidden; text-overflow:ellipsis; }\n.rt .rt-row-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }\n.rt .rt-row-value { font:12px/1.4 Consolas,monospace; flex-shrink:0; width:72px; padding:2px 4px; border:1px solid #4b5565; border-radius:3px; background:#161b23; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }\n.rt .rt-row-actions { display:flex; align-items:center; gap:3px; flex-shrink:0; }\n.rt .rt-quick { min-width:28px; min-height:28px; height:28px; padding:2px 4px; font-size:12px; }\n.rt .rt-pagination { display:flex; align-items:center; justify-content:space-between; gap:8px; height:30px; padding:2px 8px; border-top:1px solid #4c5462; background:#191d24; font-size:11px; flex-shrink:0; }\n.rt .rt-pagination > div { display:flex; align-items:center; gap:4px; }\n.rt .rt-pagination button { min-height:24px; height:24px; min-width:28px; padding:0 5px; font-size:17px; }\n.rt .rt-pagination input { width:42px; min-height:24px; height:24px; padding:1px 2px; text-align:center; font-size:11px; -moz-appearance:textfield; }\n.rt .rt-pagination input::-webkit-inner-spin-button { -webkit-appearance:none; }\n.rt .rt-footer { display:flex; align-items:center; gap:8px; padding:4px 8px; min-height:38px; background:#16191f; border-top:1px solid #505867; flex-shrink:0; }\n.rt .rt-footer button { font-size:12px; }\n.rt .rt-status { flex:1; min-width:0; font-size:11px; color:#bdcce1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n.rt .rt-error { color:#ffbda9; }\n.rt .rt-modal { position:absolute; inset:0; z-index:2; display:flex; align-items:center; justify-content:center; padding:12px; background:#080b10c9; }\n.rt .rt-modal-dialog { width:480px; max-width:100%; max-height:100%; min-height:0; display:flex; flex-direction:column; border:1px solid #73839d; border-radius:8px; background:#242932; box-shadow:0 16px 48px #0009; overflow:hidden; }\n.rt .rt-modal-dialog > header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 12px; border-bottom:1px solid #505c70; background:#1b2029; }\n.rt .rt-modal-dialog > header h2 { margin:0; font-size:15px; font-weight:600; }\n.rt .rt-modal-content { overflow-y:auto; min-height:0; padding:12px; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; overflow-wrap:anywhere; }\n.rt .rt-modal-status { padding:0 12px 8px; font-size:12px; color:#bad4f9; }\n.rt .rt-modal-status:empty { display:none; }\n.rt .rt-modal-content p { margin:0 0 10px; }\n.rt h2 { font-size:18px; margin:0 0 12px; }\n.rt h3 { font-size:17px; margin:0 0 8px; }\n.rt h4 { margin:12px 0 6px; }\n.rt .rt-id { display:block; color:#b1c9eb; font:11px Consolas,monospace; margin-bottom:8px; }\n.rt .rt-field { display:block; margin:0 0 12px; }\n.rt .rt-field > span { display:block; color:#becada; margin-bottom:4px; font-size:12px; }\n.rt .rt-modal-content input:not([type=checkbox]),.rt .rt-modal-content select,.rt .rt-modal-content textarea { font-size:16px; min-height:34px; }\n.rt textarea { min-height:64px; resize:vertical; }\n.rt .rt-full { width:100%; }\n.rt .rt-actions { display:flex; flex-wrap:wrap; gap:6px; }\n.rt .rt-divider { height:1px; background:#4b5566; margin:14px 0; }\n.rt .rt-muted { color:#b7c2d2; }\n.rt .rt-small { font-size:12px; }\n.rt .rt-note { background:#222f42; color:#c4d8f5; border:1px solid #576c8b; border-radius:4px; padding:8px; margin:10px 0; font-size:12px; }\n.rt .rt-empty { padding:24px 12px; text-align:center; color:#b9c4d4; }\n.rt pre { white-space:pre-wrap; overflow-wrap:anywhere; }\n.rt .rt-checkbox { display:flex; align-items:center; gap:8px; padding:6px 0; }\n.rt .rt-stats { display:flex; flex-wrap:wrap; gap:12px; margin:12px 0; }\n.rt .rt-stat strong { display:block; font-size:20px; }\n.rt .rt-log-entry { border-bottom:1px solid #505867; padding:10px 0; }\n.rt .rt-log-entry strong { display:block; }\n.rt code { word-break:break-word; }\n.rt .rt-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }\n.rt-launch { position:fixed; top:12px; right:12px; z-index:2147483000; background:#26374e; border:1px solid #8daedb; border-radius:5px; padding:6px 10px; cursor:pointer; }\n@media(max-width:500px) {\n .rt .rt-row { gap:2px; padding:2px 3px; }\n .rt .rt-row-check { width:20px; }\n .rt .rt-row-id { display:none; }\n .rt .rt-row-value { width:48px; }\n .rt .rt-row-actions { gap:2px; }\n .rt .rt-quick { min-width:24px; padding:2px 3px; font-size:11px; }\n .rt .rt-select { font-size:12px; }\n .rt .rt-footer { gap:4px; }\n .rt .rt-status { font-size:10px; }\n .rt .rt-modal { padding:8px; }\n}\n@media(prefers-reduced-motion:reduce) { .rt * { scroll-behavior:auto !important; transition:none !important; } }\n/* Toolbox navigation and reliable constrained scroll areas, including old WebViews. */\n.rt .rt-home { display:none; flex-direction:column; min-height:0; height:100%; }\n.rt.rt-home-open .rt-home { display:flex; }\n.rt.rt-home-open .rt-panel > .rt-header,.rt.rt-home-open .rt-main,.rt.rt-home-open .rt-footer { display:none; }\n.rt .rt-home-header { display:flex; align-items:center; gap:10px; padding:6px 8px; border-bottom:1px solid #505764; flex-shrink:0; }\n.rt .rt-home-header h1 { font-size:16px; margin:0; }\n.rt .rt-home-header > span { margin-left:auto; font-size:11px; }\n.rt .rt-home-content { display:block; flex:1 1 auto; min-height:0; overflow-y:auto; padding:8px; }\n.rt .rt-home-content button { display:block; position:relative; width:100%; padding:9px 34px 9px 10px; text-align:left; margin-bottom:6px; white-space:normal; }\n.rt .rt-home-content strong { display:block; font-size:14px; font-weight:600; }\n.rt .rt-home-content span { display:block; font-size:12px; color:#bdc8d9; margin-top:2px; }\n.rt .rt-home-content b { position:absolute; right:12px; top:14px; font-size:18px; }\n.rt .rt-icon { width:20px; height:20px; flex:none; image-rendering:pixelated; }\n.rt .rt-modal-dialog > header,.rt .rt-modal-status { flex-shrink:0; }\n.rt .rt-modal-dialog > header { justify-content:flex-start; gap:6px; }\n.rt .rt-modal-content { flex:1 1 auto; }\n.rt .rt-list,.rt .rt-modal-content,.rt .rt-home-content { touch-action:none; overscroll-behavior:contain; }\n.rt .rt-list { user-select:none; }\n.rt .rt-coordinate-fields { display:flex; gap:8px; }\n.rt .rt-coordinate-fields > label { flex:1; min-width:0; }\n.rt-launch { right:auto; left:12px; left:max(12px,env(safe-area-inset-left,0px)); top:max(12px,env(safe-area-inset-top,0px)); }\n.rt { --rt-scrollbar-width:24px; --rt-font-size:13px; font-size:var(--rt-font-size); }\n.rt .rt-select { font-size:var(--rt-font-size); }\n.rt .rt-list,.rt .rt-home-content,.rt .rt-modal-content { padding-right:calc(var(--rt-scrollbar-width) + 8px); scrollbar-width:none; }\n.rt .rt-list::-webkit-scrollbar,.rt .rt-home-content::-webkit-scrollbar,.rt .rt-modal-content::-webkit-scrollbar { display:none; }\n.rt textarea::-webkit-scrollbar { width:18px; height:18px; }\n.rt textarea::-webkit-scrollbar-track { background:#181d25; }\n.rt textarea::-webkit-scrollbar-thumb { background:#9eb3ce; border:3px solid #181d25; border-radius:8px; }\n.rt .rt-scrollbar { position:fixed; z-index:4; background:#11161e; border-left:1px solid #64748b; touch-action:none; user-select:none; cursor:pointer; }\n.rt .rt-scroll-thumb { width:100%; min-height:24px; border:4px solid #11161e; border-radius:9px; background:#9eb3ce; cursor:grab; }\n.rt .rt-scrollbar[aria-disabled=true] .rt-scroll-thumb { background:#394353; }\n.rt .rt-scrollbar:focus-visible { outline:2px solid #bdd8ff; outline-offset:-2px; }\n.rt .rt-toggle { display:flex; align-items:center; gap:12px; min-height:40px; cursor:pointer; position:relative; }\n.rt .rt-toggle > span:first-child { flex:1; }\n.rt .rt-toggle input { position:absolute; right:0; width:48px; height:30px; opacity:0; margin:0; z-index:1; cursor:pointer; }\n.rt .rt-toggle-track { display:block; width:48px; height:28px; flex:none; border-radius:20px; background:#495363; border:1px solid #7a879c; padding:3px; }\n.rt .rt-toggle-track::after { content:''; display:block; width:20px; height:20px; border-radius:50%; background:#f0f3f9; }\n.rt .rt-toggle input:checked + .rt-toggle-track { background:#4272ac; border-color:#a0c5f4; }\n.rt .rt-toggle input:checked + .rt-toggle-track::after { transform:translateX(19px); }\n.rt .rt-toggle input:focus-visible + .rt-toggle-track { outline:2px solid #bdd8ff; outline-offset:3px; }\n.rt .rt-stat-quick { margin:-5px 0 14px; }\n.rt .rt-stat-quick button { flex:1; }\n.rt .rt-import { margin-top:12px; }\n\n.rt .rt-home-content button[role=\"switch\"] { padding-right:72px; }\n.rt .rt-home-content .rt-toggle-track { top:50%; margin-top:-14px; }\n.rt .rt-home-content [aria-checked=\"true\"] .rt-toggle-track { background:#4272ac; border-color:#a0c5f4; }\n.rt .rt-home-content [aria-checked=\"true\"] .rt-toggle-track::after { transform:translateX(19px); }\n\n.rt .rt-bottom-close { position:absolute; bottom:4px; left:4px; z-index:6; width:32px; height:30px; min-height:30px; text-align:center; padding:0; background:#26374e; }\n.rt .rt-place-row { display:flex; gap:6px; margin:6px 0; }\n.rt .rt-place-row > button:first-child { flex:1; min-width:0; }\n.rt .rt-place-row small { display:block; color:#bdc8d8; }\n.rt #rt-places { margin:12px 0; }\n\n.rt .rt-gear-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }\n.rt .rt-gear-fields select { width:100%; min-width:0; }\n.rt .rt-gear-worn, .rt .rt-gear-name, .rt .rt-gear-controls, .rt .rt-gear-owned { display:flex; align-items:center; gap:8px; }\n.rt .rt-gear-worn { justify-content:space-between; margin:0 0 12px; }\n.rt .rt-gear-worn strong, .rt .rt-gear-list strong { display:block; overflow-wrap:anywhere; }\n.rt .rt-gear-list { padding:0; margin:8px 0; list-style:none; }\n.rt .rt-gear-list li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; padding:7px 0; border-top:1px solid #414651; }\n.rt .rt-gear-controls { flex-wrap:wrap; gap:4px; }\n.rt .rt-gear-list small, .rt .rt-gear-worn small, .rt .rt-gear-count { color:#bdc8d8; }\n.rt .rt-gear-pages { justify-content:center; align-items:center; }\n.rt .rt-gear-pages:empty { display:none; }\n\n.rt.rt-close-recall .rt-footer { padding-left:42px; }\n.rt.rt-close-recall .rt-modal { padding-bottom:42px; }\n.rt.rt-close-recall .rt-home-content { padding-bottom:42px; }\n\n@media (orientation:portrait) and (max-width:600px) {\n .rt .rt-home-header { min-height:44px; }\n .rt .rt-home-content strong { font-size:15px; }\n .rt .rt-home-content span { font-size:12px; }\n .rt .rt-home-content button { min-height:54px; }\n .rt .rt-modal { padding:6px; }\n .rt .rt-modal-dialog { width:100%; }\n .rt .rt-filter-line { flex-wrap:wrap; }\n .rt #rt-exact-wrap { flex-basis:100%; }\n .rt .rt-row-value { width:42px; }\n .rt .rt-row-check { width:18px; }\n .rt .rt-icon { width:16px; height:16px; }\n .rt .rt-select { gap:3px; }\n .rt .rt-bulkbar { flex-wrap:wrap; }\n}\n";
+var TOOLKIT_CSS = "/* Compact full-screen editor. No width-dependent sidebar or oversized touch theme. */\n.rt,.rt-launch { box-sizing:border-box; font:13px/1.4 system-ui,'Segoe UI',Arial,sans-serif; color:#eef0f4; text-align:left; letter-spacing:normal; }\n.rt *,.rt *::before,.rt *::after { box-sizing:border-box; }\n.rt { position:fixed; z-index:2147483001; inset:0; display:flex; padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px); background:#181a1f; user-select:text; }\n.rt[hidden],.rt [hidden],.rt-launch[hidden] { display:none !important; }\n.rt header,.rt main,.rt footer,.rt section,.rt aside,.rt nav { position:static; top:auto; right:auto; bottom:auto; left:auto; float:none; margin:0; }\n.rt button,.rt input,.rt select,.rt textarea { font:inherit; color:inherit; margin:0; touch-action:manipulation; }\n.rt button { cursor:pointer; border:1px solid #4f5663; border-radius:4px; background:#292d35; padding:4px 8px; min-height:30px; line-height:1.2; white-space:nowrap; }\n.rt button:hover { background:#363d49; }\n.rt button:disabled { opacity:.38; cursor:default; }\n.rt button:focus-visible,.rt input:focus-visible,.rt select:focus-visible,.rt textarea:focus-visible,.rt-launch:focus-visible { outline:2px solid #a9cafa; outline-offset:-2px; }\n.rt button[aria-pressed=true] { color:#b7d3fb; border-color:#799dcd; background:#2a3b53; }\n.rt .rt-primary { background:#91b8ee; color:#10223a; border-color:#91b8ee; font-weight:600; }\n.rt .rt-primary:hover { background:#b2cff7; color:#10223a; }\n.rt input:not([type=checkbox]),.rt select,.rt textarea { width:100%; min-width:0; border:1px solid #535c6c; border-radius:4px; background:#15171c; padding:4px 7px; min-height:30px; }\n.rt input::placeholder { color:#a9b2c1; opacity:1; }\n.rt input[type=checkbox] { width:16px; height:16px; accent-color:#91b8ee; flex-shrink:0; cursor:pointer; }\n.rt .rt-panel { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; min-width:0; overflow:hidden; background:#1e2127; }\n.rt .rt-header { flex-shrink:0; padding:5px 8px; border-bottom:1px solid #505764; background:#191c22; }\n.rt .rt-search-line { display:flex; gap:6px; align-items:center; }\n.rt .rt-search { flex:1; min-width:0; }\n.rt .rt-close { min-width:32px; width:32px; padding:0; flex-shrink:0; }\n.rt .rt-filter-line { display:flex; gap:6px; margin-top:5px; }\n.rt .rt-filter-line label { flex:1; min-width:0; }\n.rt .rt-filter-line select { padding-right:2px; }\n.rt .rt-main { display:flex; flex-direction:column; min-height:0; min-width:0; flex:1; overflow:hidden; }\n.rt .rt-bulkbar { display:flex; justify-content:space-between; gap:6px; align-items:center; min-height:30px; padding:0 6px; border-bottom:1px solid #444c59; background:#252932; font-size:11px; flex-shrink:0; }\n.rt .rt-page-check { display:flex; align-items:center; gap:6px; min-height:30px; cursor:pointer; }\n.rt #rt-bulk-actions { display:flex; gap:3px; }\n.rt #rt-bulk-actions button { min-height:26px; padding:3px 6px; font-size:11px; }\n.rt .rt-list { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; touch-action:pan-y; list-style:none; margin:0; padding:0; scrollbar-width:thin; }\n.rt .rt-row { display:flex; align-items:center; gap:4px; height:36px; min-height:36px; padding:2px 6px; border-bottom:1px solid #383f4b; }\n.rt .rt-row:nth-child(even) { background:#23272f; }\n.rt .rt-row.rt-frozen { box-shadow:inset 2px 0 #91b8ee; }\n.rt .rt-row-check { display:flex; align-items:center; justify-content:center; width:24px; height:32px; flex-shrink:0; cursor:pointer; }\n.rt .rt-select { display:flex; align-items:center; gap:6px; flex:1; min-width:0; text-align:left; border:0; background:transparent; padding:0 3px; height:30px; }\n.rt .rt-select:hover { background:transparent; }\n.rt .rt-row-id { color:#a8b3c4; font-size:10px; flex-shrink:0; max-width:64px; overflow:hidden; text-overflow:ellipsis; }\n.rt .rt-row-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }\n.rt .rt-row-value { font:12px/1.4 Consolas,monospace; flex-shrink:0; width:72px; padding:2px 4px; border:1px solid #4b5565; border-radius:3px; background:#161b23; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }\n.rt .rt-row-actions { display:flex; align-items:center; gap:3px; flex-shrink:0; }\n.rt .rt-quick { min-width:28px; min-height:28px; height:28px; padding:2px 4px; font-size:12px; }\n.rt .rt-pagination { display:flex; align-items:center; justify-content:space-between; gap:8px; height:30px; padding:2px 8px; border-top:1px solid #4c5462; background:#191d24; font-size:11px; flex-shrink:0; }\n.rt .rt-pagination > div { display:flex; align-items:center; gap:4px; }\n.rt .rt-pagination button { min-height:24px; height:24px; min-width:28px; padding:0 5px; font-size:17px; }\n.rt .rt-pagination input { width:42px; min-height:24px; height:24px; padding:1px 2px; text-align:center; font-size:11px; -moz-appearance:textfield; }\n.rt .rt-pagination input::-webkit-inner-spin-button { -webkit-appearance:none; }\n.rt .rt-footer { display:flex; align-items:center; gap:8px; padding:4px 8px; min-height:38px; background:#16191f; border-top:1px solid #505867; flex-shrink:0; }\n.rt .rt-footer button { font-size:12px; }\n.rt .rt-status { flex:1; min-width:0; font-size:11px; color:#bdcce1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }\n.rt .rt-error { color:#ffbda9; }\n.rt .rt-modal { position:absolute; inset:0; z-index:2; display:flex; align-items:center; justify-content:center; padding:12px; background:#080b10c9; }\n.rt .rt-modal-dialog { width:480px; max-width:100%; max-height:100%; min-height:0; display:flex; flex-direction:column; border:1px solid #73839d; border-radius:8px; background:#242932; box-shadow:0 16px 48px #0009; overflow:hidden; }\n.rt .rt-modal-dialog > header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 12px; border-bottom:1px solid #505c70; background:#1b2029; }\n.rt .rt-modal-dialog > header h2 { margin:0; font-size:15px; font-weight:600; }\n.rt .rt-modal-content { overflow-y:auto; min-height:0; padding:12px; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; overflow-wrap:anywhere; }\n.rt .rt-modal-status { padding:0 12px 8px; font-size:12px; color:#bad4f9; }\n.rt .rt-modal-status:empty { display:none; }\n.rt .rt-modal-content p { margin:0 0 10px; }\n.rt h2 { font-size:18px; margin:0 0 12px; }\n.rt h3 { font-size:17px; margin:0 0 8px; }\n.rt h4 { margin:12px 0 6px; }\n.rt .rt-id { display:block; color:#b1c9eb; font:11px Consolas,monospace; margin-bottom:8px; }\n.rt .rt-field { display:block; margin:0 0 12px; }\n.rt .rt-field > span { display:block; color:#becada; margin-bottom:4px; font-size:12px; }\n.rt .rt-modal-content input:not([type=checkbox]),.rt .rt-modal-content select,.rt .rt-modal-content textarea { font-size:16px; min-height:34px; }\n.rt textarea { min-height:64px; resize:vertical; }\n.rt .rt-full { width:100%; }\n.rt .rt-actions { display:flex; flex-wrap:wrap; gap:6px; }\n.rt .rt-divider { height:1px; background:#4b5566; margin:14px 0; }\n.rt .rt-muted { color:#b7c2d2; }\n.rt .rt-small { font-size:12px; }\n.rt .rt-note { background:#222f42; color:#c4d8f5; border:1px solid #576c8b; border-radius:4px; padding:8px; margin:10px 0; font-size:12px; }\n.rt .rt-empty { padding:24px 12px; text-align:center; color:#b9c4d4; }\n.rt pre { white-space:pre-wrap; overflow-wrap:anywhere; }\n.rt .rt-checkbox { display:flex; align-items:center; gap:8px; padding:6px 0; }\n.rt .rt-stats { display:flex; flex-wrap:wrap; gap:12px; margin:12px 0; }\n.rt .rt-stat strong { display:block; font-size:20px; }\n.rt .rt-log-entry { border-bottom:1px solid #505867; padding:10px 0; }\n.rt .rt-log-entry strong { display:block; }\n.rt code { word-break:break-word; }\n.rt .rt-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }\n.rt-launch { position:fixed; top:12px; right:12px; z-index:2147483000; background:#26374e; border:1px solid #8daedb; border-radius:5px; padding:6px 10px; cursor:pointer; }\n@media(max-width:500px) {\n .rt .rt-row { gap:2px; padding:2px 3px; }\n .rt .rt-row-check { width:20px; }\n .rt .rt-row-id { display:none; }\n .rt .rt-row-value { width:48px; }\n .rt .rt-row-actions { gap:2px; }\n .rt .rt-quick { min-width:24px; padding:2px 3px; font-size:11px; }\n .rt .rt-select { font-size:12px; }\n .rt .rt-footer { gap:4px; }\n .rt .rt-status { font-size:10px; }\n .rt .rt-modal { padding:8px; }\n}\n@media(prefers-reduced-motion:reduce) { .rt * { scroll-behavior:auto !important; transition:none !important; } }\n/* Toolbox navigation and reliable constrained scroll areas, including old WebViews. */\n.rt .rt-home { display:none; flex-direction:column; min-height:0; height:100%; }\n.rt.rt-home-open .rt-home { display:flex; }\n.rt.rt-home-open .rt-panel > .rt-header,.rt.rt-home-open .rt-main,.rt.rt-home-open .rt-footer { display:none; }\n.rt .rt-home-header { display:flex; align-items:center; gap:10px; padding:6px 8px; border-bottom:1px solid #505764; flex-shrink:0; }\n.rt .rt-home-header h1 { font-size:16px; margin:0; }\n.rt .rt-home-header > span { margin-left:auto; font-size:11px; }\n.rt .rt-home-content { display:block; flex:1 1 auto; min-height:0; overflow-y:auto; padding:8px; }\n.rt .rt-home-content button { display:block; position:relative; width:100%; padding:9px 34px 9px 10px; text-align:left; margin-bottom:6px; white-space:normal; }\n.rt .rt-home-content strong { display:block; font-size:14px; font-weight:600; }\n.rt .rt-home-content span { display:block; font-size:12px; color:#bdc8d9; margin-top:2px; }\n.rt .rt-home-content b { position:absolute; right:12px; top:14px; font-size:18px; }\n.rt .rt-icon { width:20px; height:20px; flex:none; image-rendering:pixelated; }\n.rt .rt-modal-dialog > header,.rt .rt-modal-status { flex-shrink:0; }\n.rt .rt-modal-dialog > header { justify-content:flex-start; gap:6px; }\n.rt .rt-modal-content { flex:1 1 auto; }\n.rt .rt-list,.rt .rt-modal-content,.rt .rt-home-content { touch-action:none; overscroll-behavior:contain; }\n.rt .rt-list { user-select:none; }\n.rt .rt-coordinate-fields { display:flex; gap:8px; }\n.rt .rt-coordinate-fields > label { flex:1; min-width:0; }\n.rt-launch { right:auto; left:12px; left:max(12px,env(safe-area-inset-left,0px)); top:max(12px,env(safe-area-inset-top,0px)); }\n.rt { --rt-scrollbar-width:24px; --rt-font-size:13px; font-size:var(--rt-font-size); }\n.rt .rt-select { font-size:var(--rt-font-size); }\n.rt .rt-list,.rt .rt-home-content,.rt .rt-modal-content { padding-right:calc(var(--rt-scrollbar-width) + 8px); scrollbar-width:none; }\n.rt .rt-list::-webkit-scrollbar,.rt .rt-home-content::-webkit-scrollbar,.rt .rt-modal-content::-webkit-scrollbar { display:none; }\n.rt textarea::-webkit-scrollbar { width:18px; height:18px; }\n.rt textarea::-webkit-scrollbar-track { background:#181d25; }\n.rt textarea::-webkit-scrollbar-thumb { background:#9eb3ce; border:3px solid #181d25; border-radius:8px; }\n.rt .rt-scrollbar { position:fixed; z-index:4; background:#11161e; border-left:1px solid #64748b; touch-action:none; user-select:none; cursor:pointer; }\n.rt .rt-scroll-thumb { width:100%; min-height:24px; border:4px solid #11161e; border-radius:9px; background:#9eb3ce; cursor:grab; }\n.rt .rt-scrollbar[aria-disabled=true] .rt-scroll-thumb { background:#394353; }\n.rt .rt-scrollbar:focus-visible { outline:2px solid #bdd8ff; outline-offset:-2px; }\n.rt .rt-toggle { display:flex; align-items:center; gap:12px; min-height:40px; cursor:pointer; position:relative; }\n.rt .rt-toggle > span:first-child { flex:1; }\n.rt .rt-toggle input { position:absolute; right:0; width:48px; height:30px; opacity:0; margin:0; z-index:1; cursor:pointer; }\n.rt .rt-toggle-track { display:block; width:48px; height:28px; flex:none; border-radius:20px; background:#495363; border:1px solid #7a879c; padding:3px; }\n.rt .rt-toggle-track::after { content:''; display:block; width:20px; height:20px; border-radius:50%; background:#f0f3f9; }\n.rt .rt-toggle input:checked + .rt-toggle-track { background:#4272ac; border-color:#a0c5f4; }\n.rt .rt-toggle input:checked + .rt-toggle-track::after { transform:translateX(19px); }\n.rt .rt-toggle input:focus-visible + .rt-toggle-track { outline:2px solid #bdd8ff; outline-offset:3px; }\n.rt .rt-stat-quick { margin:-5px 0 14px; }\n.rt .rt-stat-quick button { flex:1; }\n.rt .rt-import { margin-top:12px; }\n\n.rt .rt-home-content button[role=\"switch\"] { padding-right:72px; }\n.rt .rt-home-content .rt-toggle-track { top:50%; margin-top:-14px; }\n.rt .rt-home-content [aria-checked=\"true\"] .rt-toggle-track { background:#4272ac; border-color:#a0c5f4; }\n.rt .rt-home-content [aria-checked=\"true\"] .rt-toggle-track::after { transform:translateX(19px); }\n\n.rt .rt-bottom-close { position:absolute; bottom:4px; left:4px; z-index:6; width:32px; height:30px; min-height:30px; text-align:center; padding:0; background:#26374e; }\n.rt .rt-place-row { display:flex; gap:6px; margin:6px 0; }\n.rt .rt-place-row > button:first-child { flex:1; min-width:0; }\n.rt .rt-place-row small { display:block; color:#bdc8d8; }\n.rt #rt-places { margin:12px 0; }\n\n.rt .rt-gear-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }\n.rt .rt-gear-fields select { width:100%; min-width:0; }\n.rt .rt-gear-worn, .rt .rt-gear-name, .rt .rt-gear-controls, .rt .rt-gear-owned { display:flex; align-items:center; gap:8px; }\n.rt .rt-gear-worn { justify-content:space-between; flex-wrap:wrap; margin:0 0 12px; }\n.rt .rt-gear-worn strong, .rt .rt-gear-list strong { display:block; overflow-wrap:anywhere; }\n.rt .rt-gear-list { padding:0; margin:8px 0; list-style:none; }\n.rt .rt-gear-list li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; padding:7px 0; border-top:1px solid #414651; }\n.rt .rt-gear-controls { flex-wrap:wrap; gap:4px; }\n.rt .rt-gear-list small, .rt .rt-gear-worn small, .rt .rt-gear-count { color:#bdc8d8; }\n.rt .rt-gear-pages { justify-content:center; align-items:center; }\n.rt .rt-gear-pages:empty { display:none; }\n\n.rt.rt-close-recall .rt-footer { padding-left:42px; }\n.rt.rt-close-recall .rt-modal { padding-bottom:42px; }\n.rt.rt-close-recall .rt-home-content { padding-bottom:42px; }\n\n@media (orientation:portrait) and (max-width:600px) {\n .rt .rt-home-header { min-height:44px; }\n .rt .rt-home-content strong { font-size:15px; }\n .rt .rt-home-content span { font-size:12px; }\n .rt .rt-home-content button { min-height:54px; }\n .rt .rt-modal { padding:6px; }\n .rt .rt-modal-dialog { width:100%; }\n .rt .rt-filter-line { flex-wrap:wrap; }\n .rt #rt-exact-wrap { flex-basis:100%; }\n .rt .rt-row-value { width:42px; }\n .rt .rt-row-check { width:18px; }\n .rt .rt-icon { width:16px; height:16px; }\n .rt .rt-select { gap:3px; }\n .rt .rt-bulkbar { flex-wrap:wrap; }\n}\n";
 function createToolkitPortrait(g, runtime) {
     'use strict';
     var original=null, active=false, dirty=true, locked=false, error='';
@@ -992,6 +1192,7 @@ function createToolkitPortrait(g, runtime) {
 }
 
 var toolkitEnglish = {
+    'Forcer le retrait':'Force unequip','Échec de l’enregistrement des préférences du jeu.':'Could not save Toolkit preferences for this game.',
     'Équipements':'Equipment','Armes et armures par personnage':'Weapons and armor by party member',
     'Emplacements équipés':'Equipment slots','Emplacement d’arme':'Weapon slot','Emplacement d’armure':'Armor slot',
     'Valeur de l’emplacement vide':'Empty slot value','ID d’équipement dans le jeu (facultatif)':'In-game equipment ID (optional)',
@@ -1264,7 +1465,7 @@ function openGear(actorId, preferred) {
         '<div class="rt-gear-fields"><label class="rt-field"><span>Acteur</span><select id="rt-gear-actor" data-game-text></select></label>' +
         '<label class="rt-field"><span>Emplacement</span><select id="rt-gear-slot" data-game-text></select></label></div>' +
         '<div class="rt-gear-worn"><div><small>Équipement porté</small><strong id="rt-gear-current"></strong></div>' +
-        button('Déséquiper','gear-remove') + '</div>' +
+        '<div class="rt-gear-controls">' + button('Déséquiper','gear-remove') + button('Forcer le retrait','gear-force-remove') + '</div></div>' +
         field('Rechercher un équipement','rt-gear-query','','search','autocomplete="off" placeholder="Nom ou #ID"') +
         '<label class="rt-gear-owned"><input type="checkbox" id="rt-gear-owned"> <span>En stock uniquement</span></label>' +
         '<ul class="rt-gear-list" id="rt-gear-list"></ul><div class="rt-actions rt-gear-pages" id="rt-gear-pages"></div>';
@@ -1317,6 +1518,7 @@ function renderGearList() {
     current.textContent = worn ? gearItemName(worn) : 'Vide';
     if (worn) current.setAttribute('data-game-text',''); else current.removeAttribute('data-game-text');
     $('[data-action="gear-remove"]').disabled = !worn || !unlocked || !canReturn;
+    $('[data-action="gear-force-remove"]').disabled = !worn || slot < 0 || g.$gameParty.inBattle() || !canReturn;
     var query = $('#rt-gear-query').value, owned = $('#rt-gear-owned').checked;
     var candidates = [];
     if (slot >= 0) ['weapons','armors'].forEach(function(kind) {
@@ -1348,7 +1550,7 @@ function renderGearList() {
         (!gearView.page ? ' disabled' : '') + '>‹</button><span>' + (gearView.page+1) + ' / ' + pages +
         '</span><button type="button" data-action="gear-next" aria-label="Page suivante"' + (gearView.page+1 === pages ? ' disabled' : '') + '>›</button>';
     var reason = g.$gameParty.inBattle() ? 'Équipement disponible hors combat.' : slot < 0 ? 'Aucun emplacement.' :
-        !unlocked ? 'Cet emplacement est verrouillé par le jeu.' : !canReturn ? (old && runtime.isFrozen(old) ? 'Libérez la quantité figée avant cet échange.' : 'Le sac est plein pour l’équipement à retirer.') : '';
+        !canReturn ? (old && runtime.isFrozen(old) ? 'Libérez la quantité figée avant cet échange.' : 'Le sac est plein pour l’équipement à retirer.') : worn && !unlocked ? 'Cet emplacement est verrouillé par le jeu.' : '';
     if (reason) say(reason);
     paintIcons(list);
 }
@@ -1367,9 +1569,11 @@ function gearAction(action, node) {
         runtime.setValue(r, runtime.value(r) + (action === 'give' ? 1 : -1));
         say('Quantité mise à jour.');
     } else {
-        runtime.equip(actorId, slot, action === 'remove' ? null : r, action === 'create');
+        var removing = action === 'remove' || action === 'force-remove';
+        if (action === 'force-remove') runtime.forceUnequip(actorId, slot);
+        else runtime.equip(actorId, slot, removing ? null : r, action === 'create');
         renderGearSlots();
-        say(action === 'remove' ? 'Équipement remis dans le sac.' : 'Équipement appliqué.');
+        say(removing ? 'Équipement remis dans le sac.' : 'Équipement appliqué.');
     }
     dirty = true;
     renderGearList();
@@ -1390,6 +1594,7 @@ function gearInput(event) {
 
 /* DOM overlay; no engine assets, dependencies or timers while closed. */
 var toolkitHost = g.ToolkitHost;
+var preferenceStore = createToolkitPreferenceStore(g);
 var toolkitParams = g.PluginManager && g.PluginManager.parameters('RPGMToolkit') || {};
 var hotkey = /^(F6|F7|F10)$/.test(toolkitParams.Hotkey || '') ? toolkitParams.Hotkey : 'F6';
 var pageSize = Math.max(20, Math.min(80, Number(toolkitParams.PageSize) || 60));
@@ -1792,9 +1997,10 @@ function submit(form) {
 function initializeRuntime() {
     if (runtime) return;
     var storage;
-    try { storage = g.localStorage; }
+    try { storage = toolkitHost && toolkitHost.preferenceStorage || g.localStorage; }
     catch (e) { storage = { getItem:function(){return null;}, setItem:function(){throw new Error('Stockage indisponible');} }; }
-    runtime = createToolkitRuntime(g,storage); translator = createToolkitTranslator(runtime,g); portraitMode=createToolkitPortrait(g,runtime);
+    runtime = createToolkitRuntime(g,storage,preferenceStore,function() { say('Échec de l’enregistrement des préférences du jeu.',true); });
+    translator = createToolkitTranslator(runtime,g); portraitMode=createToolkitPortrait(g,runtime);
     hotkey = runtime.prefs.settings.hotkey || hotkey;
     pageSize = runtime.prefs.settings.pageSize || pageSize;
     if (root) applySettings();
@@ -1828,7 +2034,7 @@ function closeToolkit() {
     if (previousFocus && document.contains(previousFocus)) previousFocus.focus();
 }
 function toggleToolkit() { return opened ? closeToolkit() : openToolkit(); }
-g.RPGMToolkit = { version: '1.11.0', open: openToolkit, close: closeToolkit, toggle: toggleToolkit, isOpen: function() { return opened; } };
+g.RPGMToolkit = { version: '1.11.1', open: openToolkit, close: closeToolkit, toggle: toggleToolkit, isOpen: function() { return opened; } };
 var heldCloseKey = null;
 g.addEventListener('keydown', function(event) {
     var key = event.key || ({ 117: 'F6', 118: 'F7', 121: 'F10', 27: 'Escape' }[event.keyCode]);
@@ -2046,7 +2252,7 @@ function toolboxAction(action, node) {
 }
 function toolboxSubmit(form) {
     if (toolkitHost && toolkitHost.submit(form)) return true;
-    if(form==='tool-save-place'){gameTools.travel.remember($('#rt-place-name').value);$('#rt-place-name').value='';renderPlaces();say('Emplacement enregistré.');return true;}
+    if(form==='tool-save-place'){gameTools.travel.remember($('#rt-place-name').value);$('#rt-place-name').value='';renderPlaces();say(runtime.storageWarning()?'Échec de l’enregistrement des préférences du jeu.':'Emplacement enregistré.',runtime.storageWarning());return true;}
     if (form === 'tool-resources') { gameTools.resources($('#rt-tool-actor').value,$('#rt-tool-hp').value,$('#rt-tool-mp').value,$('#rt-tool-tp').value,false); dirty=true;updateToolValues();say('Ressources mises à jour.');return true; }
     if (form === 'tool-stats') { gameTools.stat($('#rt-tool-actor').value,$('#rt-tool-param').value,$('#rt-tool-value').value);dirty=true;updateToolValues();say('Statistique mise à jour.');return true; }
     if (form === 'tool-teleport') { gameTools.teleport(toolboxMap,$('#rt-map-x').value,$('#rt-map-y').value,$('#rt-map-direction').value);closeToolkit();return true; }

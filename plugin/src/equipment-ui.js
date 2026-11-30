@@ -19,7 +19,7 @@ function openGear(actorId, preferred) {
         '<div class="rt-gear-fields"><label class="rt-field"><span>Acteur</span><select id="rt-gear-actor" data-game-text></select></label>' +
         '<label class="rt-field"><span>Emplacement</span><select id="rt-gear-slot" data-game-text></select></label></div>' +
         '<div class="rt-gear-worn"><div><small>Équipement porté</small><strong id="rt-gear-current"></strong></div>' +
-        button('Déséquiper','gear-remove') + '</div>' +
+        '<div class="rt-gear-controls">' + button('Déséquiper','gear-remove') + button('Forcer le retrait','gear-force-remove') + '</div></div>' +
         field('Rechercher un équipement','rt-gear-query','','search','autocomplete="off" placeholder="Nom ou #ID"') +
         '<label class="rt-gear-owned"><input type="checkbox" id="rt-gear-owned"> <span>En stock uniquement</span></label>' +
         '<ul class="rt-gear-list" id="rt-gear-list"></ul><div class="rt-actions rt-gear-pages" id="rt-gear-pages"></div>';
@@ -72,6 +72,7 @@ function renderGearList() {
     current.textContent = worn ? gearItemName(worn) : 'Vide';
     if (worn) current.setAttribute('data-game-text',''); else current.removeAttribute('data-game-text');
     $('[data-action="gear-remove"]').disabled = !worn || !unlocked || !canReturn;
+    $('[data-action="gear-force-remove"]').disabled = !worn || slot < 0 || g.$gameParty.inBattle() || !canReturn;
     var query = $('#rt-gear-query').value, owned = $('#rt-gear-owned').checked;
     var candidates = [];
     if (slot >= 0) ['weapons','armors'].forEach(function(kind) {
@@ -103,7 +104,7 @@ function renderGearList() {
         (!gearView.page ? ' disabled' : '') + '>‹</button><span>' + (gearView.page+1) + ' / ' + pages +
         '</span><button type="button" data-action="gear-next" aria-label="Page suivante"' + (gearView.page+1 === pages ? ' disabled' : '') + '>›</button>';
     var reason = g.$gameParty.inBattle() ? 'Équipement disponible hors combat.' : slot < 0 ? 'Aucun emplacement.' :
-        !unlocked ? 'Cet emplacement est verrouillé par le jeu.' : !canReturn ? (old && runtime.isFrozen(old) ? 'Libérez la quantité figée avant cet échange.' : 'Le sac est plein pour l’équipement à retirer.') : '';
+        !canReturn ? (old && runtime.isFrozen(old) ? 'Libérez la quantité figée avant cet échange.' : 'Le sac est plein pour l’équipement à retirer.') : worn && !unlocked ? 'Cet emplacement est verrouillé par le jeu.' : '';
     if (reason) say(reason);
     paintIcons(list);
 }
@@ -122,9 +123,11 @@ function gearAction(action, node) {
         runtime.setValue(r, runtime.value(r) + (action === 'give' ? 1 : -1));
         say('Quantité mise à jour.');
     } else {
-        runtime.equip(actorId, slot, action === 'remove' ? null : r, action === 'create');
+        var removing = action === 'remove' || action === 'force-remove';
+        if (action === 'force-remove') runtime.forceUnequip(actorId, slot);
+        else runtime.equip(actorId, slot, removing ? null : r, action === 'create');
         renderGearSlots();
-        say(action === 'remove' ? 'Équipement remis dans le sac.' : 'Équipement appliqué.');
+        say(removing ? 'Équipement remis dans le sac.' : 'Équipement appliqué.');
     }
     dirty = true;
     renderGearList();

@@ -31,6 +31,14 @@ test('equipment menu trades with the selected actor and returns to the original 
             await page.waitForFunction(()=>document.querySelectorAll('#rt-gear-list li').length===1);
             await bow.locator('[data-action="gear-wear"]').click();
             assert.deepEqual(await inventory(),[2,0]);
+            await page.evaluate(()=>{
+                $gameActors.actor(2).isEquipChangeOk=()=>false;
+                $gameActors.actor(2).changeEquip=()=>{};
+            });
+            await page.locator('#rt-gear-slot').dispatchEvent('change');
+            assert(await page.locator('[data-action="gear-remove"]').isDisabled());
+            await page.getByRole('button',{name:'Forcer le retrait'}).click();
+            assert.deepEqual(await inventory(),[0,1]);
             await page.locator('[data-action="modal-dismiss"]').click();
             await page.locator('[data-action="tool-editors"]:visible').click();
             await page.locator('#rt-category').selectOption('armors');

@@ -1,5 +1,6 @@
 /* DOM overlay; no engine assets, dependencies or timers while closed. */
 var toolkitHost = g.ToolkitHost;
+var preferenceStore = createToolkitPreferenceStore(g);
 var toolkitParams = g.PluginManager && g.PluginManager.parameters('RPGMToolkit') || {};
 var hotkey = /^(F6|F7|F10)$/.test(toolkitParams.Hotkey || '') ? toolkitParams.Hotkey : 'F6';
 var pageSize = Math.max(20, Math.min(80, Number(toolkitParams.PageSize) || 60));
@@ -402,9 +403,10 @@ function submit(form) {
 function initializeRuntime() {
     if (runtime) return;
     var storage;
-    try { storage = g.localStorage; }
+    try { storage = toolkitHost && toolkitHost.preferenceStorage || g.localStorage; }
     catch (e) { storage = { getItem:function(){return null;}, setItem:function(){throw new Error('Stockage indisponible');} }; }
-    runtime = createToolkitRuntime(g,storage); translator = createToolkitTranslator(runtime,g); portraitMode=createToolkitPortrait(g,runtime);
+    runtime = createToolkitRuntime(g,storage,preferenceStore,function() { say('Échec de l’enregistrement des préférences du jeu.',true); });
+    translator = createToolkitTranslator(runtime,g); portraitMode=createToolkitPortrait(g,runtime);
     hotkey = runtime.prefs.settings.hotkey || hotkey;
     pageSize = runtime.prefs.settings.pageSize || pageSize;
     if (root) applySettings();
@@ -438,7 +440,7 @@ function closeToolkit() {
     if (previousFocus && document.contains(previousFocus)) previousFocus.focus();
 }
 function toggleToolkit() { return opened ? closeToolkit() : openToolkit(); }
-g.RPGMToolkit = { version: '1.11.0', open: openToolkit, close: closeToolkit, toggle: toggleToolkit, isOpen: function() { return opened; } };
+g.RPGMToolkit = { version: '1.11.1', open: openToolkit, close: closeToolkit, toggle: toggleToolkit, isOpen: function() { return opened; } };
 var heldCloseKey = null;
 g.addEventListener('keydown', function(event) {
     var key = event.key || ({ 117: 'F6', 118: 'F7', 121: 'F10', 27: 'Escape' }[event.keyCode]);

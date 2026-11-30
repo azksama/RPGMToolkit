@@ -37,6 +37,7 @@
     Actor.prototype.isLearnedSkill=function(id){return this._skills.indexOf(id)>=0;};Actor.prototype.learnSkill=function(id){if(!this.isLearnedSkill(id))this._skills.push(id);};Actor.prototype.forgetSkill=function(id){this._skills=this._skills.filter(function(v){return v!==id;});};
     Actor.prototype.isStateAffected=function(id){return this._states.indexOf(id)>=0;};Actor.prototype.addState=function(id){if(!this.isStateAffected(id))this._states.push(id);};Actor.prototype.removeState=function(id){this._states=this._states.filter(function(v){return v!==id;});};
     Actor.prototype.equipSlots=function(){return [1,2,3,4,5];};Actor.prototype.isEquipChangeOk=function(){return true;};Actor.prototype.canEquip=function(){return true;};Actor.prototype.equips=function(){return this._equips;};Actor.prototype.changeEquip=function(slot,it){if(it)g.$gameParty.gainItem(it,-1);if(this._equips[slot])g.$gameParty.gainItem(this._equips[slot],1);this._equips[slot]=it;};
+    Actor.prototype.forceChangeEquip=function(slot,item){this._equips[slot]=item;this.refresh();};
     g.$gameActors = {_data:[],actor:function(id){return this._data[id]||(this._data[id]=new Actor(id));}};
     // Minimal tool APIs for UI demonstrations; official MV behavior is tested separately.
     Actor.prototype.actorId=function(){return this.id;};Actor.prototype.deathStateId=function(){return 1;};Actor.prototype.eraseState=Actor.prototype.removeState;Actor.prototype.refresh=function(){};

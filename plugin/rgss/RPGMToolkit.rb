@@ -1,14 +1,14 @@
-# RPGM Toolkit 1.11.0 - RGSS1 / RGSS2 / RGSS3
+# RPGM Toolkit 1.11.1 - RGSS1 / RGSS2 / RGSS3
 # SPDX-License-Identifier: MIT
 module RPGMToolkit
-  VERSION = '1.11.0'
+  VERSION = '1.11.1'
   FILE = 'RPGMToolkit-settings.dat'
   DICTIONARY = 'RPGMToolkit-translations.tsv'
   CATEGORIES = [:variables, :switches, :self_switches, :items, :weapons, :armors, :actors, :skills, :states, :favorites]
   LABELS = {
     :equipment=>['Equipements','Equipment'], :gear_choices=>['Equipements compatibles','Compatible equipment'],
     :gear_item=>['Equipement','Equipment'], :equip=>['Equiper','Equip'], :create_equip=>['Creer et equiper','Create and equip'],
-    :remove_gear=>['Desequiper','Unequip'], :bag=>['Sac','Bag'], :owned=>['En stock','In stock'],
+    :remove_gear=>['Desequiper','Unequip'], :force_remove=>['Forcer le retrait','Force unequip'], :bag=>['Sac','Bag'], :owned=>['En stock','In stock'],
     :empty_slot=>['Vide','Empty'], :locked=>['Emplacement verrouille','Locked slot'], :no_party=>['Aucun membre','No party members'],
     :full_bag=>['Sac plein','Bag full'], :frozen_stock=>['Quantite figee','Frozen quantity'], :no_gear=>['Aucun equipement compatible','No matching equipment'],
     :gear_denied=>['Equipement refuse par le jeu','Equipment refused by the game'], :outside_battle=>['Disponible hors combat','Available outside battle'],
@@ -54,15 +54,34 @@ module RPGMToolkit
       return 2 if defined?(Window_Base) && Window_Base.method_defined?(:draw_actor_mp)
       1
     end
+    def preference_path
+      return @preference_path if @preference_path
+      slot = DataManager.make_filename(1) if defined?(DataManager) && DataManager.respond_to?(:make_filename)
+      @preference_path = File.expand_path(slot ? File.join(File.dirname(slot),FILE) : FILE)
+    end
     def prefs
       return @prefs if @prefs
       @prefs = {'language'=>'fr','english'=>false,'font'=>18,'rail'=>24,'rows'=>60,'launch'=>true,'aliases'=>{},'favorites'=>{},'source'=>'ja','safe_teleport'=>true,'button_x'=>0,'button_y'=>0,'bottom_close'=>false,'places'=>[],'last_location'=>[]}
-      begin
-        saved = File.open(FILE,'rb') { |f| Marshal.load(f) } if File.exist?(FILE)
-        if saved.is_a?(Hash)
+      @prefs['revision']=0
+      [preference_path,preference_path+'.bak',File.expand_path(FILE)].uniq.each do |path|
+        begin
+          next unless File.file?(path)
+          saved = File.open(path,'rb') { |f| Marshal.load(f) }
+          next unless saved.is_a?(Hash)
           @prefs.keys.each { |k| @prefs[k] = saved[k] if saved[k].class == @prefs[k].class || ([true,false].include?(@prefs[k]) && [true,false].include?(saved[k])) }
+          @prefs['revision']=saved['revision'] if saved['revision'].is_a?(Integer)
+          break
+        rescue StandardError
+          next
         end
-      rescue StandardError
+      end
+      if defined?($game_system) && $game_system
+        copy=$game_system.instance_variable_get(:@rpgmtoolkit_preferences)
+        if copy.is_a?(Hash) && copy['revision'].to_i>@prefs['revision']
+          @prefs.keys.each { |k| @prefs[k]=copy[k] if copy.has_key?(k) && (copy[k].class==@prefs[k].class || ([true,false].include?(copy[k]) && [true,false].include?(@prefs[k]))) }
+          @prefs['revision']=copy['revision']
+        end
+        $game_system.instance_variable_set(:@rpgmtoolkit_preferences,@prefs)
       end
       @prefs['places']=@prefs['places'].select { |p| valid_place?(p) }[0,100]
       @prefs['last_location']=[] unless valid_place?(@prefs['last_location'])
@@ -73,7 +92,16 @@ module RPGMToolkit
       @prefs
     end
     def persist
-      File.open(FILE,'wb') { |f| Marshal.dump(prefs,f) }
+      data=prefs
+      data['revision']=[data['revision']+1,(Time.now.to_f*1000).to_i].max
+      path=preference_path; backup=path+'.bak'
+      Dir.mkdir(File.dirname(path)) unless File.directory?(File.dirname(path))
+      File.open(path+'.tmp','wb') { |f| Marshal.dump(data,f) }
+      if File.file?(path)
+        File.delete(backup) if File.file?(backup)
+        File.rename(path,backup)
+      end
+      File.rename(path+'.tmp',path)
     end
     def t(key)
       a = LABELS[key] || [key.to_s,key.to_s]
@@ -224,10 +252,30 @@ module RPGMToolkit
       raise t(:gear_denied) unless planned[slot].equal?(item)
       before.each_with_index.collect { |piece,i| piece unless planned[i].equal?(piece) }.compact
     end
-    def equip_gear(a,slot,r,create=false)
+    def set_forced_slot(a,slot,item)
+      old=worn_gear(a)[slot]
+      handles=a.instance_variable_get(:@equips)
+      field=[:@weapon_id,:@armor1_id,:@armor2_id,:@armor3_id,:@armor4_id][slot]
+      if handles && handles[slot].respond_to?(:object=)
+        handles[slot].object=item
+      elsif engine<3 && field && a.instance_variables.collect { |v| v.to_s }.include?(field.to_s)
+        a.instance_variable_set(field,item ? item.id : 0)
+        a.send(:update_auto_state,old,item) if engine==1 && slot>0 && a.respond_to?(:update_auto_state,true)
+      elsif a.respond_to?(:force_change_equip)
+        a.force_change_equip(slot,item)
+      elsif handles.is_a?(Array) && handles[slot].equal?(old)
+        handles[slot]=item
+      elsif engine==1
+        a.equip(slot,item ? item.id : 0)
+      else
+        a.change_equip(slot,item)
+      end
+    end
+    def equip_gear(a,slot,r,create=false,force=false)
       raise t(:outside_battle) if battle?
       slots=gear_slots(a)
-      raise t(:locked) unless slot && slot>=0 && slot<slots.size && !gear_locked?(a,slot)
+      raise t(:locked) unless slot && slot>=0 && slot<slots.size
+      raise t(:locked) if (force && r) || (!force && gear_locked?(a,slot))
       raise t(:gear_denied) if r && !gear_fits?(a,slots[slot],r)
       before=worn_gear(a).dup
       old=before[slot]; item=r && r[3]
@@ -241,6 +289,7 @@ module RPGMToolkit
         outgoing << other if other && two_handed
       end
       counts={}
+      before.compact.each { |o| counts[o]=value(gear_record(o)) } if force
       outgoing.each do |o|
         rec=gear_record(o)
         raise t(:frozen_stock) if frozen[key(rec)]
@@ -257,9 +306,29 @@ module RPGMToolkit
         if r && counts[item]==0
           raise t(:gear_denied) unless assign(r,1,false)==1
         end
-        engine==1 ? a.equip(slot,item ? item.id : 0) : a.change_equip(slot,item)
+        if force
+          set_forced_slot(a,slot,nil)
+          a.refresh if a.respond_to?(:refresh)
+          after=worn_gear(a)
+          raise t(:gear_denied) if after[slot]
+          after.each_with_index { |o,i| raise t(:gear_denied) if o && !o.equal?(before[i]) }
+          counts.each do |o,n|
+            returned=before.select { |p| p.equal?(o) }.size-after.select { |p| p.equal?(o) }.size
+            next if returned==0
+            rec=gear_record(o)
+            raise t(:frozen_stock) if frozen[key(rec)]
+            raise t(:full_bag) if n+returned>bag_limit(rec)
+            raise t(:gear_denied) unless value(rec)==n+returned || assign(rec,n+returned,false)==n+returned
+          end
+        else
+          engine==1 ? a.equip(slot,item ? item.id : 0) : a.change_equip(slot,item)
+        end
         raise t(:gear_denied) unless worn_gear(a)[slot].equal?(item)
       rescue StandardError
+        if force
+          before.each_with_index { |o,i| set_forced_slot(a,i,o) unless worn_gear(a)[i].equal?(o) }
+          a.refresh if a.respond_to?(:refresh)
+        end
         if worn_gear(a)==before
           counts.each { |o,n| rec=gear_record(o); assign(rec,n,false) if value(rec)!=n }
         end
@@ -319,6 +388,7 @@ module RPGMToolkit
       hooks
       if @session != (defined?($game_variables) && $game_variables)
         @session=$game_variables; @frozen={}; @journal=[]; @god=false; @noclip=false; @player=nil; @pending_travel=nil
+        @prefs=nil if defined?($game_system) && $game_system
       end
       finish_travel
       unless available?
@@ -748,6 +818,9 @@ module RPGMToolkit
         row(t(RPGMToolkit.battle? ? :outside_battle : :locked)) {}
       elsif current
         row(t(:remove_gear)) { RPGMToolkit.equip_gear(a,i,nil) }
+      end
+      if current && !RPGMToolkit.battle?
+        row(t(:force_remove)) { RPGMToolkit.equip_gear(a,i,nil,false,true) }
       end
       row(t(:search)+'   '+@gear_query) { prompt(t(:search),@gear_query) { |q| @gear_query=q.strip.downcase; @gear_page=0 } }
       row((@gear_owned ? '[x] ' : '[ ] ')+t(:owned)) { @gear_owned=!@gear_owned; @gear_page=0 }

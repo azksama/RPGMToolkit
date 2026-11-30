@@ -126,6 +126,49 @@ test('equipment traits cannot discard a full or frozen off-hand stack',()=>{
     assert.equal(a.equips()[1],null);
     assert.equal(g.$gameParty.numItems(shield.data),99);
 });
+
+test('forced removal returns a locked item exactly once even when changeEquip refuses',()=>{
+    const {g,r}=fixture(), a=r.actor(1), sword=r.record('weapons',1);
+    r.equip(1,0,sword,true);
+    a.isEquipChangeOk=()=>false;
+    a.changeEquip=()=>{ throw Error('cursed'); };
+    assert.throws(()=>r.equip(1,0,null),/verrouillé/);
+    r.setValue(sword,99);
+    assert.throws(()=>r.forceUnequip(1,0),/plein/);
+    r.setValue(sword,1);
+    r.freezeMany([sword],true);
+    assert.throws(()=>r.forceUnequip(1,0),/figée/);
+    r.freezeMany([sword],false);
+    const gain=g.$gameParty.gainItem;
+    g.$gameParty.gainItem=()=>{};
+    assert.throws(()=>r.forceUnequip(1,0),/refusé/);
+    assert.equal(a.equips()[0],sword.data);
+    g.$gameParty.gainItem=gain;
+    assert.equal(r.forceUnequip(1,0),true);
+    assert.equal(r.forceUnequip(1,0),false);
+    assert.equal(r.value(sword),2);
+    assert.equal(a.equips()[0],null);
+    assert.equal(a.isEquipChangeOk(0),false);
+});
+
+test('forced removal returns both copies when losing dual wield releases the off hand',()=>{
+    const {r}=fixture(), a=r.actor(1), db=r.db('weapons');
+    const second=Object.assign({},db[1],{id:2,name:'Off hand',traits:[]});
+    db.push(second);
+    const sword=r.record('weapons',1);
+    sword.data.traits.push({code:55,dataId:1,value:1});
+    r.equip(1,0,sword,true);
+    const offhand=r.record('weapons',2);
+    r.equip(1,1,offhand,true);
+    r.setValue(offhand,99);
+    assert.throws(()=>r.forceUnequip(1,0),/plein/);
+    assert.equal(a.equips()[1],second);
+    r.setValue(offhand,0);
+    r.forceUnequip(1,0);
+    assert.equal(a.equips()[1],null);
+    assert.equal(r.value(offhand),1);
+    assert.equal(r.value(sword),1);
+});
 test('50,000 variable search and bounded result rendering contract',()=>{
     const {r}=fixture(50000);const t=performance.now();assert.equal(r.search('variables','id:49900-50000','all').length,101);
     const ms=performance.now()-t;console.log('50k variable indexing + search: '+ms.toFixed(1)+' ms');assert.ok(ms<1500,'Search exceeded generous 1.5 second regression threshold');

@@ -28,8 +28,25 @@
         });
         return { format:profile.format, project:boot.project, entries:data.entries, pollMs:[250,500,1000,2000].indexOf(data.pollMs)>=0 ? data.pollMs : 1000 };
     }
-    try { var saved=g.localStorage.getItem(profileKey);if(saved)profile=validateProfile(JSON.parse(saved)); } catch(e) { /* A rejected profile does not alter game values. */ }
-    function saveProfile() { g.localStorage.setItem(profileKey, JSON.stringify(profile)); }
+    var preferenceStorage = {
+        getItem:function(key) {
+            var kind = key === profileKey ? 'profile' : 'toolkit';
+            if (!g.WolfNative.readPreferences) return g.localStorage.getItem(key);
+            var saved = g.WolfNative.readPreferences(kind);
+            if (saved) return saved;
+            var legacy = g.localStorage.getItem(key);
+            if (legacy) g.WolfNative.writePreferences(kind, legacy);
+            return legacy;
+        },
+        setItem:function(key, json) {
+            if (!g.WolfNative.writePreferences) { g.localStorage.setItem(key, json); return; }
+            if (!g.WolfNative.writePreferences(key === profileKey ? 'profile' : 'toolkit', json))
+                throw new Error('Échec de l’enregistrement des préférences du jeu.');
+            try { g.localStorage.setItem(key,json); } catch (e) { /* The native copy is committed. */ }
+        }
+    };
+    try { var saved=preferenceStorage.getItem(profileKey);if(saved)profile=validateProfile(JSON.parse(saved)); } catch(e) { /* A rejected profile does not alter game values. */ }
+    function saveProfile() { preferenceStorage.setItem(profileKey, JSON.stringify(profile)); }
     function rebuild() {
         host.entries = {};
         mapped = Object.create(null);
@@ -156,7 +173,7 @@
         var entries=all.slice(page*30,(page+1)*30);
         api.modal('wolf-equipment','Équipements');
         api.content('<div class="rt-actions"><button data-action="wolf-profile-ref">Profil</button></div><ul class="wolf-profile-list">'+entries.map(function(p){
-            var buttons=isSlot(p.role)?gearButton(p,'slot','Équiper')+gearButton(p,'clear','Déséquiper'):gearButton(p,'take','−1')+gearButton(p,'give','+1');
+            var buttons=isSlot(p.role)?gearButton(p,'slot','Équiper')+gearButton(p,'clear','Forcer le retrait'):gearButton(p,'take','−1')+gearButton(p,'give','+1');
             return '<li><div><strong data-game-text>'+escape(p.label || refs[p.reference].name)+'</strong><span data-game-text>'+escape(p.target)+'</span><small>'+roles[p.role]+'</small></div><b data-wolf-value="'+p.reference+'">…</b><div class="rt-actions">'+buttons+'</div></li>';
         }).join('')+'</ul>'+(entries.length?'':'<p class="rt-empty">Aucun équipement associé au profil.</p>')+
             (pages>1?'<div class="rt-actions"><button data-action="wolf-tool-page" data-mode="equipment" data-step="-1"'+(page===0?' disabled':'')+'>‹</button><span>'+(page+1)+' / '+pages+'</span><button data-action="wolf-tool-page" data-mode="equipment" data-step="1"'+(page===pages-1?' disabled':'')+'>›</button></div>':''));
@@ -175,7 +192,7 @@
     function wolfGearSlot(slot) {
         api.modal('wolf-equipment-slot','Équipements');
         api.content('<button data-action="tool-equipment">‹ Équipements</button><h3 data-game-text>'+escape([slot.target,slot.label || refs[slot.reference].name].filter(Boolean).join(' · '))+'</h3>'+
-            '<div class="rt-actions"><span>Équipement porté</span><b data-wolf-value="'+slot.reference+'">…</b>'+gearButton(slot,'clear','Déséquiper')+'</div>'+
+            '<div class="rt-actions"><span>Équipement porté</span><b data-wolf-value="'+slot.reference+'">…</b>'+gearButton(slot,'clear','Forcer le retrait')+'</div>'+
             '<form data-form="wolf-equip" data-slot="'+slot.reference+'"><label class="rt-field"><span>ID d’équipement</span><input id="wolf-equip-id" type="number" step="1" min="-2000000000" max="2000000000" required></label><button type="submit">Équiper</button></form>'+
             '<label class="rt-field"><span>Rechercher un équipement</span><input id="wolf-gear-search" type="search"></label><ul class="wolf-profile-list" id="wolf-gear-choices"></ul><div class="rt-actions" id="wolf-gear-pages"></div>');
         gearSuggestions(slot,'');visible=[refs[slot.reference]];read(visible);refresh();
@@ -222,6 +239,7 @@
         godOwned=owned;runtime.freezeMany(records,true);godActive=true;refresh();
     }
     var host=g.ToolkitHost={
+        preferenceStorage:preferenceStorage,
         projectId:boot.project,session:{},kinds:['variables','strings','database','switches','items','weapons','armors','gearSlots','resources','stats'],entries:{},
         isConnected:function(){return true;},known:function(r){return !!refs[r.id] && own(values,refs[r.id].index);},
         value:value,validate:validate,write:write,editable:function(r){return connected && host.known(r);},
