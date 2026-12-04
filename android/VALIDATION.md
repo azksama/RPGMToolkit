@@ -8,9 +8,11 @@ Trois tests d’instrumentation Android exercent la WebView avec le mod embarqu�
 
 Le 4 décembre 2026, la version publique 1.11.1 a téléchargé automatiquement la 1.12.0 sur Android Emulator Google Play API 36.1. L’empreinte SHA-256 de l’APK publié est `a047b86bdcf538aa2c3a9231eaac4af2878177e9436daf534c4d86b6c941db49`. Son certificat correspond à celui de la 1.11.1. Après confirmation de la mise à jour, Play Protect a retourné `POTENTIALLY_UNWANTED` et `generic_malware` avec le message « This app may be harmful ». Google n’a identifié aucun composant dans ce résultat. Android a conservé la 1.11.1 (code 1011001). [Consignes de Google sur ce verdict](https://developers.google.com/android/play-protect/warning-dev-guidance).
 
-L’APK 1.12.0 est passé en préversion. Le canal public `/releases/latest` distribue la 1.11.1. L’application 1.11.1 affiche « Vous êtes à jour » après une nouvelle vérification.
+Pendant le passage temporaire de l’APK 1.12.0 en préversion, le canal public `/releases/latest` a distribué la 1.11.1. L’application 1.11.1 a alors affiché « Vous êtes à jour ».
 
 Depuis cette même 1.11.1, **Réglages → Importer un ZIP du mod** a accepté le ZIP 1.12.0 téléchargé depuis la release publique. **Installer / mettre à jour** a installé le plugin dans un dossier MZ de test. Le fichier installé et le module publié ont la même empreinte SHA-256, `bc5efd1bb2b3b4eb108fea56d520126fd43d12bd2e0dcd0c1dbcf2ecd4c1b4c7`.
+
+Après publication de la 1.12.0 comme dernière version, l’API publique utilisée par l’installateur a renvoyé `v1.12.0` et la page GitHub `/releases/latest` a redirigé vers ce tag. Les quatre fichiers de la release ont été téléchargés sans authentification et leurs empreintes SHA-256 vérifiées. L’APK porte l’empreinte du fichier testé le 4 décembre.
 
 # Validation 1.11.1
 

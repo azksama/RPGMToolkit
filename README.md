@@ -6,7 +6,7 @@ Dans **Toolbox → Paramètres → Raccourcis sous Toolbox**, cochez les menus �
 
 Dans l’installateur, **Diagnostic** ouvre le motif d’un refus. **Activité → Diagnostics d’installation** regroupe les problèmes récents. Le rapport copiable et son export texte contiennent l’étape, le moteur détecté et une cause technique. Le titre du jeu, le dossier et les messages système bruts sont exclus.
 
-La version 1.12.0 accepte aussi les registres de scripts RGSS à colonnes supplémentaires et à identifiants personnalisés. Son APK est en préversion après un blocage par Google Play Protect sur émulateur. La mise à jour automatique distribue la 1.11.1. [Validation Android](android/VALIDATION.md).
+La version 1.12.0 accepte aussi les registres de scripts RGSS à colonnes supplémentaires et à identifiants personnalisés. Elle est disponible via **Réglages → Application → Vérifier**. Lors du test du 4 décembre 2026 sur émulateur, Google Play Protect a bloqué l’installation de l’APK après le téléchargement. [Release 1.12.0](https://github.com/azksama/RPGMToolkit/releases/tag/v1.12.0) · [Validation Android](android/VALIDATION.md).
 
 Pour utiliser les raccourcis sur MV ou MZ dès la 1.11.1, choisissez **Réglages → Importer un ZIP du mod**, sélectionnez l’archive du mod 1.12.0, puis utilisez **Installer / mettre à jour** pour le jeu. [Télécharger le ZIP du mod](https://github.com/azksama/RPGMToolkit/releases/download/v1.12.0/RPGMToolkit-Mod-1.12.0.zip).
 

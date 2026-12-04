@@ -2,7 +2,7 @@
 
 Application Android Rust + Tauri 2, interface React/TypeScript, accès aux fichiers par un plugin Kotlin Storage Access Framework. Les modules MV/MZ `RPGMToolkit.js` et XP/VX/VX Ace `RPGMToolkit.rb` sont embarqués dans la bibliothèque Rust.
 
-La 1.12.0 est en préversion. Google Play Protect a bloqué son APK sur l’émulateur de test. L’installateur stable 1.11.1 accepte le ZIP du mod 1.12.0 pour MV et MZ. [Résultats de validation](VALIDATION.md).
+Le canal de mise à jour distribue la 1.12.0. Sur l’émulateur de test, Google Play Protect a bloqué l’installation de son APK. L’installateur 1.11.1 accepte aussi le ZIP du mod 1.12.0 pour MV et MZ. [Résultats de validation](VALIDATION.md).
 
 ## Utilisation
 
