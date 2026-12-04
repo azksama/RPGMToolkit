@@ -6,9 +6,11 @@ pub struct FolderGame {
     pub token: String,
     pub path: String,
     pub title: String,
+    pub engine: String,
     pub snapshot: Option<Snapshot>,
     mod_hash: Option<String>,
     pub error: Option<String>,
+    pub error_stage: &'static str,
     pub result: String,
 }
 
@@ -20,13 +22,15 @@ impl FolderGame {
         let mut game = Self {
             token, path: data["path"].as_str().unwrap_or("Dossier").into(),
             title: data["title"].as_str().unwrap_or("Jeu").into(),
-            snapshot: None, mod_hash: None, error, result: String::new(),
+            engine: data["engine"].as_str().unwrap_or("").into(),
+            snapshot: None, mod_hash: None, error, error_stage: "scan", result: String::new(),
         };
         if let Ok(snapshot) = checked { game.set_snapshot(snapshot); }
         Ok(game)
     }
 
     pub fn set_snapshot(&mut self, mut snapshot: Snapshot) {
+        self.engine = snapshot.info.engine.clone();
         self.mod_hash = snapshot.previous_mod.take().map(|code| engine::hash(code.as_bytes()));
         snapshot.registry = String::new();
         self.snapshot = Some(snapshot);
@@ -46,12 +50,13 @@ impl FolderGame {
     }
 
     pub fn view(&self, code: &str) -> Value {
-        json!({"token":self.token,"path":self.path,"title":self.title,"game":self.snapshot.as_ref().map(|s|&s.info),
-            "plan":self.plan(code),"error":self.error,"result":self.result})
+        json!({"token":self.token,"path":self.path,"title":self.title,"engine":self.engine,"game":self.snapshot.as_ref().map(|s|&s.info),
+            "plan":self.plan(code),"error":self.error,"errorStage":self.error_stage,"result":self.result})
     }
 
     pub fn apply(&mut self, code: &str, uninstall: bool, mut native: impl FnMut(&str, Value) -> Result<Value, String>) {
         self.result.clear();
+        self.error_stage = if uninstall { "remove" } else if self.plan(code) == "update" { "update" } else { "install" };
         let result = (|| {
             let expected = self.snapshot.as_ref().ok_or_else(|| self.error.clone().unwrap_or("Jeu incompatible.".into()))?.info.fingerprint.clone();
             let mut fresh = folder_snapshot(&native("inspectFolder", json!({"token":self.token}))?)?;

@@ -71,6 +71,27 @@ class EquipmentWebViewTest {
         }
     }
 
+    @Test fun pinnedTeleportSurvivesRelaunchAndCanBeRemoved() {
+        val options = File.createTempFile("toolkit-shortcuts", ".json", instrumentation.targetContext.cacheDir)
+        val settings = "document.querySelector('[data-action=tool-settings]').click()"
+        val pin = "document.querySelector('[data-shortcut=teleport]').click()"
+        val outside = "RPGMToolkit.close(); SceneManager.updateScene()"
+        try {
+            withGame("http://127.0.0.1:6201/", options) { run ->
+                run(settings); run(pin); run(outside)
+                assertEquals("true", run("!!document.querySelector('[data-launch-mode=teleport]')"))
+            }
+            withGame("http://127.0.0.1:6202/", options) { run ->
+                run(outside)
+                run("document.querySelector('[data-launch-mode=teleport]').click()")
+                assertEquals("true", run("!!document.querySelector('#rt-places')"))
+                run("document.querySelector('[data-action=modal-dismiss]').click()")
+                run(settings); run(pin); run(outside)
+                assertEquals("false", run("!!document.querySelector('[data-launch-mode=teleport]')"))
+            }
+        } finally { options.delete() }
+    }
+
     @Test fun packagedToolkitEquipsAndReturnsAnItem() {
         withGame("https://fixture.invalid/") { run ->
             run("document.querySelector('[data-action=tool-equipment]').click()")

@@ -104,7 +104,13 @@ test('WOLF shared mobile editor: profiles, native acknowledgements, bulk actions
    });
    await page.goto('http://127.0.0.1:'+server.address().port+'/index.html');
    await page.evaluate(()=>ToolkitHost.show());
-   await page.locator('[data-action="tool-equipment"]').click();
+   await page.locator('[data-action="tool-settings"]').click();
+   assert.equal(await page.locator('[data-shortcut="teleport"]').count(),0);
+   await page.locator('[data-shortcut="equipment"]').check();
+   await page.evaluate(()=>RPGMToolkit.close());
+   const closeCount=await page.evaluate(()=>wolfClosed);assert.equal(closeCount,1);
+   await page.evaluate(()=>ToolkitHost.show('equipment'));
+
    await page.waitForFunction(()=>document.querySelector('[data-wolf-value="2000010"]')?.textContent==='0');
    await page.locator('[data-action="wolf-gear-give"]').click();
    await page.waitForFunction(()=>wolfValues[10]===1);
@@ -136,7 +142,7 @@ test('WOLF shared mobile editor: profiles, native acknowledgements, bulk actions
    await page.locator('[data-action="wolf-edit"][data-ref="2000001"]').click();
    await page.locator('#rt-value').fill('42');await page.locator('form[data-form="variable"] button[type="submit"]').click();
    await page.waitForFunction(()=>wolfValues[1]===42);
-   assert.equal(await page.evaluate(()=>wolfClosed),0);
+   assert.equal(await page.evaluate(()=>wolfClosed),closeCount);
    if(await page.locator('.rt-modal').isVisible())await page.locator('[data-action="modal-dismiss"]').click();
    await page.locator('[data-action="tool-god"]').click();await page.waitForTimeout(40);
    if(await page.locator('[data-action="tool-god"]').getAttribute('aria-checked')!=='true')await page.locator('[data-action="tool-god"]').click();
@@ -156,7 +162,7 @@ test('WOLF shared mobile editor: profiles, native acknowledgements, bulk actions
    const checks=page.locator('.rt-list input[type="checkbox"]');await checks.nth(7).check();await checks.nth(8).check();
    await page.locator('[data-action="bulk-edit"]').click();await page.locator('#rt-value').fill('99');await page.locator('form[data-form="bulk"] button[type="submit"]').click();
    await page.waitForFunction(()=>wolfValues[7]===99 && wolfValues[8]===99);
-   assert(await page.locator('.rt-modal').isHidden());assert.equal(await page.evaluate(()=>wolfClosed),0);
+   assert(await page.locator('.rt-modal').isHidden());assert.equal(await page.evaluate(()=>wolfClosed),closeCount);
    await page.evaluate(()=>{window.wolfHoldString=true;});
    await choose(page,'rt-category','strings');
    await page.locator('.rt-row [data-action="select"]').last().click();

@@ -1,12 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
 import {FolderPlus,ArrowClockwise as RefreshCw,Trash as Trash2,X} from '@phosphor-icons/react';
+import {problem,folderProblem,cause,type Problem} from './diagnostics';
 import type {FolderGame,Run,State} from './types';
 
 const plans = {install:'À installer',update:'À mettre à jour',repair:'À réparer',current:'À jour',recover:'À restaurer',blocked:'À vérifier'};
 const results:Record<string,string> = {installed:'Installé',updated:'Mis à jour',removed:'Désinstallé',current:'À jour',absent:'Mod absent',failed:'Échec',restored:'Restauré'};
 const eligible = (game:FolderGame) => !['blocked','recover'].includes(game.plan);
 
-export function FolderLibrary({state,busy,run,onComplete,onOpenWolf}:{state:State;busy:boolean;run:Run;onOpenWolf:(token:string)=>void;onComplete:(game:string,action:string)=>void}) {
+export function FolderLibrary({state,busy,run,onComplete,onOpenWolf,onReport}:{onReport:(items:Problem[])=>void;state:State;busy:boolean;run:Run;onOpenWolf:(token:string)=>void;onComplete:(game:string,action:string)=>void}) {
  const [selected,setSelected]=useState<Set<string>>(new Set()),[query,setQuery]=useState(''),[confirmation,setConfirmation]=useState<{tokens:string[];uninstall:boolean}|null>(null),[closed,setClosed]=useState(false),[summary,setSummary]=useState('');
  const known=useRef(new Set<string>()),dialog=useRef<HTMLDialogElement>(null);
  useEffect(()=>{
@@ -36,12 +37,12 @@ export function FolderLibrary({state,busy,run,onComplete,onOpenWolf}:{state:Stat
   <label className="library-select"><input type="checkbox" disabled={busy||!available.length} checked={all} onChange={()=>setSelected(old=>{const next=new Set(old);available.forEach(g=>all?next.delete(g.token):next.add(g.token));return next;})}/> Tout sélectionner <span>{picked.length} sélectionné(s)</span></label>
   <ul className="library-list" aria-label="Jeux trouvés">
    {shown.map(g=><li key={g.token} className={g.error?'library-error':''}>
-    <label><input type="checkbox" checked={selected.has(g.token)} disabled={busy||!eligible(g)} onChange={()=>toggle(g.token)} aria-label={'Sélectionner '+g.title}/><span><strong>{g.title}</strong><small>{g.path}</small><span className="library-state">{g.game?.engine&&<b>{g.game.engine}</b>}{plans[g.plan]}{g.result&&<span> · {results[g.result]}</span>}</span>{g.error&&<small className="library-reason">{g.error}</small>}</span></label>
-    <div>{g.game?.engine==='WOLF'&&g.plan==='current'&&<button disabled={busy} onClick={()=>onOpenWolf(g.token)}>Toolbox</button>}{g.game?.recoveryNeeded&&<button disabled={busy} onClick={()=>run('recover_folder',{token:g.token})}>Restaurer</button>}<button aria-label={'Retirer '+g.title+' de la liste'} disabled={busy} onClick={()=>run('remove_folder',{token:g.token})}><X size={17}/></button></div>
+    <label><input type="checkbox" checked={selected.has(g.token)} disabled={busy||!eligible(g)} onChange={()=>toggle(g.token)} aria-label={'Sélectionner '+g.title}/><span><strong>{g.title}</strong><small>{g.path}</small><span className="library-state">{g.game?.engine&&<b>{g.game.engine}</b>}{plans[g.plan]}{g.result&&<span> · {results[g.result]}</span>}</span>{g.error&&<small className="library-reason">{cause(folderProblem(g))}</small>}</span></label>
+    <div>{(g.error||g.plan==='blocked'||g.plan==='recover')&&<button onClick={()=>onReport([folderProblem(g)])}>Diagnostic</button>}{g.game?.engine==='WOLF'&&g.plan==='current'&&<button disabled={busy} onClick={()=>onOpenWolf(g.token)}>Toolbox</button>}{g.game?.recoveryNeeded&&<button disabled={busy} onClick={()=>run('recover_folder',{token:g.token})}>Restaurer</button>}<button aria-label={'Retirer '+g.title+' de la liste'} disabled={busy} onClick={()=>run('remove_folder',{token:g.token})}><X size={17}/></button></div>
    </li>)}
   </ul>
   {!shown.length&&<p className="library-empty">{query?'Aucun résultat.':'Aucun jeu détecté.'}</p>}
-  {state.scanWarnings.map((warning,i)=><p className="library-warning" role="status" key={i}>{warning}</p>)}
+  {state.scanWarnings.map((warning,i)=><p className="library-warning" role="status" key={i}>{cause(problem(warning,'scan','Dossier'))} <button onClick={()=>onReport([problem(warning,'scan','Dossier')])}>Diagnostic</button></p>)}
   <button className="primary" disabled={busy||!picked.length} onClick={()=>confirm(false)}>Installer / mettre à jour ({picked.length})</button>
   <button className="uninstall" disabled={busy||!picked.some(g=>g.game?.status!=='absent')} onClick={()=>confirm(true)}><Trash2 size={17}/> Désinstaller la sélection</button>
   {summary&&<p className="library-summary" role="status">{summary}</p>}

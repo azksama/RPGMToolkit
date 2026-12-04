@@ -1,272 +1,54 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use serde_json::{json, Value};
+use crate::marshal::{Data, Table, Value as Field};
 use std::io::{Read, Write};
 
 pub const CODE: &str = include_str!("../resources/RPGMToolkit.rb");
 pub const LIMIT: usize = 16 * 1024 * 1024;
 const NAME: &[u8] = b"RPGMToolkit";
 
-#[derive(Clone, Debug, PartialEq)]
-enum M {
-    Nil,
-    Bool(bool),
-    Int(i32),
-    BigInt(u8, Vec<u8>),
-    Bytes(Vec<u8>),
-    Symbol(Vec<u8>),
-    Array(Vec<M>),
-    Ivar(Box<M>, Vec<(M, M)>),
-}
-fn weight(v: &M) -> usize {
-    64 + match v {
-        M::Bytes(b) | M::Symbol(b) | M::BigInt(_, b) => b.len(),
-        M::Array(a) => a.iter().map(weight).sum(),
-        M::Ivar(v, a) => weight(v) + a.iter().map(|(k, v)| weight(k) + weight(v)).sum::<usize>(),
-        _ => 0,
-    }
-}
-struct Decoder<'a> {
-    data: &'a [u8],
-    pos: usize,
-    objects: Vec<Option<M>>,
-    symbols: Vec<Vec<u8>>,
+struct Scripts {
+    table: Table,
+    root: Field,
     count: usize,
-    memory: usize,
+    toolkit: Option<(usize, Field)>,
 }
-impl Decoder<'_> {
-    fn charge(&mut self, n: usize) -> Result<(), String> {
-        self.memory = self.memory.saturating_add(n);
-        if self.memory > LIMIT * 8 {
-            return Err("Références Marshal trop volumineuses.".into());
-        }
-        Ok(())
-    }
-    fn byte(&mut self) -> Result<u8, String> {
-        let b = *self.data.get(self.pos).ok_or("Scripts tronqués.")?;
-        self.pos += 1;
-        Ok(b)
-    }
-    fn integer(&mut self) -> Result<i32, String> {
-        let c = self.byte()? as i8;
-        if c == 0 {
-            return Ok(0);
-        }
-        if c > 4 {
-            return Ok(c as i32 - 5);
-        }
-        if c < -4 {
-            return Ok(c as i32 + 5);
-        }
-        let mut n = if c < 0 { u32::MAX } else { 0 };
-        for i in 0..c.unsigned_abs() {
-            n = (n & !(255u32 << (i * 8))) | ((self.byte()? as u32) << (i * 8));
-        }
-        Ok(n as i32)
-    }
-    fn size(&mut self, max: usize) -> Result<usize, String> {
-        let n = self.integer()?;
-        if n < 0 || n as usize > max {
-            return Err("Taille Marshal invalide.".into());
-        }
-        Ok(n as usize)
-    }
-    fn value(&mut self, depth: usize) -> Result<M, String> {
-        self.count += 1;
-        if depth > 32 || self.count > 200_000 {
-            return Err("Scripts Marshal trop complexes.".into());
-        }
-        match self.byte()? {
-            b'0' => Ok(M::Nil),
-            b'T' => Ok(M::Bool(true)),
-            b'F' => Ok(M::Bool(false)),
-            b'i' => Ok(M::Int(self.integer()?)),
-            b'l' => {
-                let sign = self.byte()?;
-                if sign != b'+' && sign != b'-' {
-                    return Err("Signe entier Marshal invalide.".into());
-                }
-                let length = self.size(512)? * 2;
-                let end = self.pos.checked_add(length).ok_or("Taille entière invalide.")?;
-                let bytes = self.data.get(self.pos..end).ok_or("Entier Marshal tronqué.")?.to_vec();
-                self.pos = end;
-                self.charge(length * 2 + 128)?;
-                let value = M::BigInt(sign, bytes);
-                self.objects.push(Some(value.clone()));
-                Ok(value)
+
+impl Scripts {
+    fn read(data: &[u8]) -> Result<Self, String> {
+        let (table, root) = Table::decode(data)?;
+        let Some(Data::Array(rows)) = table.data(root) else {
+            return Err("Tableau de scripts absent.".into());
+        };
+        let mut count = 0;
+        let mut toolkit = None;
+        for (index, &entry) in rows.iter().enumerate() {
+            if entry == Field::Nil { continue; }
+            let problem = |code: &str| format!("RGSS_ROW_{code}#{}", index + 1);
+            let Some(Data::Array(fields)) = table.data(entry) else { return Err(problem("ARRAY")); };
+            let name = fields.get(1).copied().unwrap_or(Field::Nil);
+            let body = fields.get(2).copied().unwrap_or(Field::Nil);
+            if body == Field::Nil && (name == Field::Nil || table.string(name) == Some(b""))
+                && fields.len() <= 3 {
+                continue;
             }
-            b'@' => {
-                let i = self.size(self.objects.len())?;
-                let n = self
-                    .objects
-                    .get(i)
-                    .and_then(|v| v.as_ref())
-                    .map(weight)
-                    .ok_or("Référence Marshal cyclique ou invalide.")?;
-                self.charge(n)?;
-                self.objects
-                    .get(i)
-                    .and_then(Clone::clone)
-                    .ok_or("Référence Marshal cyclique ou invalide.".into())
+            if !matches!(name, Field::Nil) && table.string(name).is_none() {
+                return Err(problem("NAME"));
             }
-            b';' => {
-                let i = self.size(self.symbols.len())?;
-                self.symbols
-                    .get(i)
-                    .cloned()
-                    .map(M::Symbol)
-                    .ok_or("Symbole Marshal invalide.".into())
-            }
-            b'"' | b':' => {
-                let tag = self.data[self.pos - 1];
-                let n = self.size(LIMIT)?;
-                self.charge(n * 2 + 128)?;
-                let end = self.pos.checked_add(n).ok_or("Taille invalide.")?;
-                let b = self
-                    .data
-                    .get(self.pos..end)
-                    .ok_or("Chaîne Marshal tronquée.")?
-                    .to_vec();
-                self.pos = end;
-                if tag == b':' {
-                    self.symbols.push(b.clone());
-                    Ok(M::Symbol(b))
-                } else {
-                    let v = M::Bytes(b);
-                    self.objects.push(Some(v.clone()));
-                    Ok(v)
-                }
-            }
-            b'[' => {
-                let n = self.size(50_000)?;
-                self.charge(n * 64)?;
-                let slot = self.objects.len();
-                self.objects.push(None);
-                let mut a = Vec::with_capacity(n);
-                for _ in 0..n {
-                    a.push(self.value(depth + 1)?)
-                }
-                let v = M::Array(a);
-                self.charge(weight(&v))?;
-                self.objects[slot] = Some(v.clone());
-                Ok(v)
-            }
-            b'I' => {
-                let slot = self.objects.len();
-                let v = self.value(depth + 1)?;
-                let n = self.size(16)?;
-                let mut attrs = Vec::new();
-                for _ in 0..n {
-                    attrs.push((self.value(depth + 1)?, self.value(depth + 1)?));
-                }
-                let wrapped = M::Ivar(Box::new(v), attrs);
-                self.charge(weight(&wrapped))?;
-                if slot < self.objects.len() {
-                    self.objects[slot] = Some(wrapped.clone())
-                }
-                Ok(wrapped)
-            }
-            _ => Err("Type Marshal inattendu dans les scripts. Aucun code exécuté.".into()),
-        }
-    }
-}
-fn integer(n: i32, out: &mut Vec<u8>) {
-    if n == 0 {
-        out.push(0)
-    } else if (1..123).contains(&n) {
-        out.push((n + 5) as u8)
-    } else if (-123..0).contains(&n) {
-        out.push((n - 5) as u8)
-    } else {
-        let bytes = n.to_le_bytes();
-        let mut len = 4;
-        while len > 1 && bytes[len - 1] == if n < 0 { 255 } else { 0 } {
-            len -= 1
-        }
-        out.push(if n < 0 {
-            (-(len as i8)) as u8
-        } else {
-            len as u8
-        });
-        out.extend_from_slice(&bytes[..len]);
-    }
-}
-fn encode(v: &M, out: &mut Vec<u8>) {
-    match v {
-        M::Nil => out.push(b'0'),
-        M::Bool(b) => out.push(if *b { b'T' } else { b'F' }),
-        M::Int(n) => {
-            out.push(b'i');
-            integer(*n, out)
-        }
-        M::BigInt(sign, bytes) => {
-            out.extend([b'l', *sign]);
-            integer((bytes.len() / 2) as i32, out);
-            out.extend(bytes);
-        }
-        M::Bytes(b) | M::Symbol(b) => {
-            out.push(if matches!(v, M::Bytes(_)) { b'"' } else { b':' });
-            integer(b.len() as i32, out);
-            out.extend(b)
-        }
-        M::Array(a) => {
-            out.push(b'[');
-            integer(a.len() as i32, out);
-            for v in a {
-                encode(v, out)
+            if table.string(body).is_none() { return Err(problem("BODY")); }
+            count += 1;
+            if table.string(name) == Some(NAME) && toolkit.replace((index, body)).is_some() {
+                return Err("Plusieurs scripts RPGMToolkit existent.".into());
             }
         }
-        M::Ivar(v, a) => {
-            out.push(b'I');
-            encode(v, out);
-            integer(a.len() as i32, out);
-            for (k, v) in a {
-                encode(k, out);
-                encode(v, out)
-            }
-        }
+        if count == 0 && !rows.is_empty() { return Err("Aucune section de script RGSS lisible.".into()); }
+        Ok(Self { table, root, count, toolkit })
     }
-}
-fn raw(v: &M) -> Option<&[u8]> {
-    match v {
-        M::Bytes(b) => Some(b),
-        M::Ivar(v, _) => raw(v),
-        _ => None,
+
+    fn code(&self) -> Result<Option<String>, String> {
+        self.toolkit.map(|(_, body)| unpack_code(self.table.string(body).unwrap())).transpose()
     }
-}
-fn entries(data: &[u8]) -> Result<Vec<M>, String> {
-    if data.len() > LIMIT || !data.starts_with(&[4, 8]) {
-        return Err("Scripts RGSS invalides (Marshal 4.8 requis).".into());
-    }
-    let mut d = Decoder {
-        data,
-        pos: 2,
-        objects: Vec::new(),
-        symbols: Vec::new(),
-        count: 0,
-        memory: 0,
-    };
-    let value = d.value(0)?;
-    if d.pos != data.len() {
-        return Err("Données supplémentaires après les scripts.".into());
-    }
-    let M::Array(a) = value else {
-        return Err("Tableau de scripts absent.".into());
-    };
-    for v in &a {
-        match v {
-            M::Array(row)
-                if row.len() == 3
-                    && matches!(row[0], M::Int(_) | M::BigInt(_, _))
-                    && raw(&row[1]).is_some()
-                    && raw(&row[2]).is_some() => {}
-            _ => return Err("Entrée de script invalide.".into()),
-        }
-    }
-    Ok(a)
-}
-fn is_tool(v: &M) -> bool {
-    matches!(v,M::Array(a) if raw(&a[1])==Some(NAME))
 }
 pub fn unpack_code(data: &[u8]) -> Result<String, String> {
     let mut bytes = Vec::new();
@@ -280,42 +62,28 @@ pub fn unpack_code(data: &[u8]) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Script Toolkit non UTF-8.".into())
 }
 pub fn inspect_scripts(data: &[u8]) -> Result<(usize, Option<String>), String> {
-    let a = entries(data)?;
-    let own: Vec<_> = a.iter().filter(|v| is_tool(v)).collect();
-    if own.len() > 1 {
-        return Err("Plusieurs scripts RPGMToolkit existent.".into());
-    }
-    let code = own
-        .first()
-        .map(|v| {
-            let M::Array(row) = v else { unreachable!() };
-            unpack_code(raw(&row[2]).unwrap())
-        })
-        .transpose()?;
-    Ok((a.len(), code))
+    let scripts = Scripts::read(data)?;
+    Ok((scripts.count, scripts.code()?))
 }
 pub fn patch_scripts(data: &[u8], uninstall: bool) -> Result<Vec<u8>, String> {
-    inspect_scripts(data)?;
-    let mut a = entries(data)?;
-    a.retain(|v| !is_tool(v));
+    let mut scripts = Scripts::read(data)?;
+    let old = scripts.code()?;
+    if (uninstall && old.is_none()) || (!uninstall && old.as_deref() == Some(CODE)) {
+        return Ok(data.to_vec());
+    }
+    let table = &mut scripts.table;
+    if let Some((index, _)) = scripts.toolkit {
+        table.array_mut(scripts.root).unwrap().remove(index);
+    }
     if !uninstall {
         let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
         z.write_all(CODE.as_bytes()).map_err(|e| e.to_string())?;
-        a.insert(
-            0,
-            M::Array(vec![
-                M::Int(1600001),
-                M::Bytes(NAME.to_vec()),
-                M::Bytes(z.finish().map_err(|e| e.to_string())?),
-            ]),
-        );
+        let name = table.add(Data::String(NAME.to_vec()));
+        let body = table.add(Data::String(z.finish().map_err(|e| e.to_string())?));
+        let row = table.add(Data::Array(vec![Field::Int(1600001), name, body]));
+        table.array_mut(scripts.root).unwrap().insert(0, row);
     }
-    let mut out = vec![4, 8];
-    encode(&M::Array(a), &mut out);
-    if out.len() > LIMIT {
-        return Err("Scripts modifiés trop volumineux.".into());
-    }
-    Ok(out)
+    table.encode(scripts.root)
 }
 pub fn decode(s: &str) -> Result<Vec<u8>, String> {
     if s.len() > LIMIT * 2 {
@@ -455,18 +223,14 @@ pub fn legacy(engine: &str) -> bool {
 pub(crate) mod tests {
     use super::*;
     pub fn fixture() -> Vec<u8> {
-        let mut out = vec![4, 8];
+        let mut table = Table::default();
         let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
         z.write_all(b"$original = true").unwrap();
-        encode(
-            &M::Array(vec![M::Array(vec![
-                M::Int(42),
-                M::Bytes(b"Main".to_vec()),
-                M::Bytes(z.finish().unwrap()),
-            ])]),
-            &mut out,
-        );
-        out
+        let name = table.add(Data::String(b"Main".to_vec()));
+        let body = table.add(Data::String(z.finish().unwrap()));
+        let row = table.add(Data::Array(vec![Field::Int(42), name, body]));
+        let root = table.add(Data::Array(vec![row]));
+        table.encode(root).unwrap()
     }
     #[test]
     fn scripts_roundtrip() {
@@ -502,11 +266,30 @@ pub(crate) mod tests {
         let data = [4, 8, b'[', 7, b'[', 8, b'l', b'+', 7, 0, 0, 0, 128,
             b'"', 9, b'M', b'a', b'i', b'n', b'"', 0,
             b'[', 8, b'@', 7, b'@', 8, b'@', 9];
-        let before = entries(&data).unwrap();
-        assert_eq!(before[0], before[1]);
+        assert_eq!(inspect_scripts(&data).unwrap(), (2, None));
         let installed = patch_scripts(&data, false).unwrap();
         assert_eq!(inspect_scripts(&installed).unwrap(), (3, Some(CODE.into())));
-        assert_eq!(entries(&patch_scripts(&installed, true).unwrap()).unwrap(), before);
+        assert_eq!(patch_scripts(&installed, true).unwrap(), data);
+    }
+    #[test]
+    fn ruby_sections_keep_metadata_encodings_and_shared_objects() {
+        // Ruby Marshal.dump of separators and two four-column rows sharing their name, body and hash.
+        let original = decode("BAhbCjBbAFsJMEkiC1NoYXJlZAY6DWVuY29kaW5nIgpDUDg1MCIXeJxTVkjLrCgpLUrlAgARqQNVewc6C2xvY2FsZUkiB2phBjsAQAk6CnJhdGlvZggwLjVbCUkiC2N1c3RvbQY7AEAJQAhACkALWwhpL0kiAAY7AEAJMA==").unwrap();
+        assert_eq!(inspect_scripts(&original).unwrap(), (2, None));
+        let installed = patch_scripts(&original, false).unwrap();
+        assert_eq!(inspect_scripts(&installed).unwrap(), (3, Some(CODE.into())));
+        assert_eq!(patch_scripts(&installed, true).unwrap(), original);
+    }
+
+    #[test]
+    fn invalid_rows_report_only_the_field_and_ordinal() {
+        let mut table = Table::default();
+        let private = table.add(Data::String(b"PRIVATE section".to_vec()));
+        let invalid = table.add(Data::Array(vec![Field::Int(1), private, Field::Bool(false)]));
+        let root = table.add(Data::Array(vec![Field::Nil, invalid]));
+        let data = table.encode(root).unwrap();
+        assert_eq!(inspect_scripts(&data).unwrap_err(), "RGSS_ROW_BODY#2");
+        assert_eq!(patch_scripts(&data, false).unwrap_err(), "RGSS_ROW_BODY#2");
     }
     #[test]
     fn rejects_truncated_and_invalid_bignums() {

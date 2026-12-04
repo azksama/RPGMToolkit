@@ -50,6 +50,7 @@ main { display: flex; flex-direction: column; gap: 18px; padding-bottom: 110px; 
 .metrics span { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .metrics strong { display: block; font-size: 38px; letter-spacing: -1.8px; font-weight: 450; line-height: 1.2; margin-top: 8px; }
 .metrics .metric-current { background: var(--lavender); }
+.metrics .metric-current span { color: #565d69; }
 .round-icon { display: inline-flex; width: 44px; height: 44px; border-radius: 15px; background: #f2f3f6; color: #424b63; justify-content: center; align-items: center; flex-shrink: 0; }
 .lavender { background: var(--lavender); }
 .peach { background: var(--peach); color: #7d5945; }
@@ -173,3 +174,10 @@ dialog h2 { font-size: 23px; margin-bottom: 10px; letter-spacing: -.7px; }
 .has-library .source-section { order: 3; }
 .has-library .included-mod { order: 4; }
 .update-banner { background: #e5e7f5; border-radius: 18px; justify-content: flex-start; text-align: left; font-size: 13px; padding: 14px; }.update-banner span { flex: 1; }
+
+.diagnostic-panel { display: grid; gap: 14px; }
+.diagnostic-panel textarea { box-sizing: border-box; width: 100%; min-height: min(45vh, 23rem); resize: vertical; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--page); color: var(--ink); font: 13px/1.55 ui-monospace, monospace; }
+.diagnostic-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.diagnostic-actions button { flex: 1 1 150px; margin: 0; }
+
+.shell[hidden] { display:none; }

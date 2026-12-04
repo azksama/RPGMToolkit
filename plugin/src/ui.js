@@ -411,7 +411,7 @@ function initializeRuntime() {
     pageSize = runtime.prefs.settings.pageSize || pageSize;
     if (root) applySettings();
 }
-function openToolkit() {
+function openToolkit(section) {
     if (opened) return true;
     if (!allowed()) return false;
     try {
@@ -422,7 +422,9 @@ function openToolkit() {
         openVariables = toolkitHost ? toolkitHost.session : g.$gameVariables; opened = true; root.hidden = false; if (launch) launch.hidden = true;
         clearInput(); applySettings(); render(); showToolboxHome();
         say(runtime.storageWarning() ? 'Stockage local indisponible : exportez vos traductions pour les conserver.' : '');
-        syncViewport(); $('.rt-panel').focus(); return true;
+        syncViewport(); $('.rt-panel').focus();
+        if (section && shortcutModes().some(function(m){return m[0]===section;})) guarded(function(){toolboxAction('tool-'+section);});
+        return true;
     } catch (e) { opened = false; if (root) root.hidden = true; clearInput(); if (g.console) g.console.error('RPGMToolkit: ' + e.message); return false; }
 }
 function refreshSceneWindows() {
@@ -440,7 +442,7 @@ function closeToolkit() {
     if (previousFocus && document.contains(previousFocus)) previousFocus.focus();
 }
 function toggleToolkit() { return opened ? closeToolkit() : openToolkit(); }
-g.RPGMToolkit = { version: '1.11.1', open: openToolkit, close: closeToolkit, toggle: toggleToolkit, isOpen: function() { return opened; } };
+g.RPGMToolkit = { version: '1.12.0', open: openToolkit, close: closeToolkit, toggle: toggleToolkit, isOpen: function() { return opened; } };
 var heldCloseKey = null;
 g.addEventListener('keydown', function(event) {
     var key = event.key || ({ 117: 'F6', 118: 'F7', 121: 'F10', 27: 'Escape' }[event.keyCode]);
@@ -470,9 +472,13 @@ function mountLauncher(force) {
     if ((force !== true && toolkitParams.ShowButton === 'false') || launch) return;
     buildRoot(); launch = document.createElement('button'); launch.className = 'rt-launch'; launch.type = 'button'; launch.textContent = 'Toolbox · ' + hotkey; launch.hidden = true;
     launch.setAttribute('aria-label', 'Ouvrir RPGM Toolkit (' + hotkey + ')');
-    ['mousedown', 'mouseup', 'touchstart', 'touchend', 'pointerdown', 'pointerup'].forEach(function(type) { launch.addEventListener(type, function(event) { event.stopPropagation(); }, { passive: true }); });
-    launch.addEventListener('click', function(event) { event.stopPropagation(); openToolkit(); });
-    document.body.appendChild(launch);
+    var stack=document.createElement('div'), list=document.createElement('div');
+    stack.className='rt-launch-stack';list.className='rt-launch-shortcuts';
+    stack.appendChild(launch);stack.appendChild(list);
+    ['mousedown','mouseup','touchstart','touchend','pointerdown','pointerup'].forEach(function(type){stack.addEventListener(type,function(e){e.stopPropagation();},{passive:true});});
+    stack.addEventListener('click',function(e){e.stopPropagation();var button=e.target.closest('button');if(button)openToolkit(button.getAttribute('data-launch-mode'));});
+    document.body.appendChild(stack);
+    if(runtime){refreshLauncherShortcuts();positionLauncher();}
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountLauncher); else mountLauncher();
 if (g.SceneManager) {
@@ -480,6 +486,9 @@ var originalUpdateScene = g.SceneManager.updateScene;
 g.SceneManager.updateScene = function() {
     if (!runtime && allowed()) initializeRuntime();
     if (opened && (this._scene !== openScene || g.$gameVariables !== openVariables || this.isSceneChanging())) closeToolkit();
+    if (launch && runtime && launch._rtRevision !== runtime.prefs.revision) {
+        launch._rtRevision=runtime.prefs.revision;refreshLauncherShortcuts();positionLauncher();
+    }
     if (launch) { var hidden = opened || (runtime && !runtime.prefs.settings.showButton) || !allowed(); if (launch.hidden !== hidden) { launch.hidden = hidden; if(!hidden)positionLauncher(); } }
     if (portraitMode && portraitMode.tick(opened)) return;
     if (gameTools) gameTools.tick();
@@ -488,7 +497,7 @@ g.SceneManager.updateScene = function() {
 };
 }
 if (toolkitHost) {
-    toolkitHost.attach({ open:openToolkit, refresh:refreshWolfView, status:say, modal:openModal, content:function(html){$('.rt-modal-content').innerHTML=html;}, record:function(){return selected;}, edit:function(record){selected=record;openModal('edit','Édition');$('.rt-modal-content').innerHTML='<section class="rt-detail"></section>';renderDetail();}, runtime:function(){return runtime;}, history:function(){runtime.clearHistory();}, home:showToolboxHome, render:function(){runtime.refresh();renderNav();renderList();}, settings:renderSettings });
+    toolkitHost.attach({ initialize:function(){initializeRuntime();toolkitHost.settings(runtime.prefs.settings);}, shortcutButtons:function(){return selectedShortcuts(runtime.prefs.settings).map(function(m){return {id:m[0],label:runtime.prefs.settings.language==='en'?translateToolkitText(m[1]):m[1]};});}, open:openToolkit, refresh:refreshWolfView, status:say, modal:openModal, content:function(html){$('.rt-modal-content').innerHTML=html;}, record:function(){return selected;}, edit:function(record){selected=record;openModal('edit','Édition');$('.rt-modal-content').innerHTML='<section class="rt-detail"></section>';renderDetail();}, runtime:function(){return runtime;}, history:function(){runtime.clearHistory();}, home:showToolboxHome, render:function(){runtime.refresh();renderNav();renderList();}, settings:renderSettings });
 }
 function refreshWolfView() {
     if (!opened) return;

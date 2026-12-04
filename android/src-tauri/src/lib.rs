@@ -1,5 +1,6 @@
 mod engine;
 mod rgss;
+mod marshal;
 mod rgss_archive;
 mod wolf;
 mod folders;
@@ -11,13 +12,13 @@ use std::{path::PathBuf, sync::{Mutex, atomic::{AtomicBool, Ordering}}};
 use tauri::{AppHandle, Emitter, Manager};
 
 struct Session {
-    folders: Vec<folders::FolderGame>, folder_mode: bool, scan_warnings: Vec<String>,
+    folders: Vec<folders::FolderGame>, folder_mode: bool, scan_warnings: Vec<String>, scanned_tokens: Vec<String>,
     snapshot: Option<Snapshot>, source: Option<PathBuf>, folder_token: String,
     last_operation: String, last_error: Option<String>, code: String, mod_name: String, result: Option<PathBuf>, result_name: String, action: String,
 }
 fn bundled_name()->String { format!("Toolkit {} · inclus",env!("CARGO_PKG_VERSION")) }
 impl Default for Session {
-    fn default()->Self { Self {folders:Vec::new(),folder_mode:false,scan_warnings:Vec::new(),last_operation:String::new(),last_error:None,snapshot:None,source:None,folder_token:String::new(),code:engine::EMBEDDED_MOD.into(),mod_name:bundled_name(),result:None,result_name:String::new(),action:String::new()} }
+    fn default()->Self { Self {folders:Vec::new(),folder_mode:false,scan_warnings:Vec::new(),scanned_tokens:Vec::new(),last_operation:String::new(),last_error:None,snapshot:None,source:None,folder_token:String::new(),code:engine::EMBEDDED_MOD.into(),mod_name:bundled_name(),result:None,result_name:String::new(),action:String::new()} }
 }
 #[derive(Default)] struct AppState { session: Mutex<Session>, busy: AtomicBool }
 struct Busy<'a>(&'a AtomicBool);
@@ -41,7 +42,7 @@ fn native(app:&AppHandle, command:&str, data:Value)->Result<Value,String> {
     #[cfg(not(target_os="android"))]
     { let _=(app,command,data); Err("Le sélecteur natif est disponible dans l’application Android. Installez l’APK pour choisir votre jeu.".into()) }
 }
-fn view(s:&Session)->Value { json!({"folderMode":s.folder_mode,"games":s.folders.iter().map(|g|g.view(&s.code)).collect::<Vec<_>>(),"scanWarnings":s.scan_warnings,"lastOperation":s.last_operation,"lastError":s.last_error,"game":s.snapshot.as_ref().map(|s|&s.info),"modName":s.mod_name,"modSha256":engine::hash(s.code.as_bytes()),"modBytes":s.code.len(),"canExport":s.result.is_some(),"resultName":s.result_name,"action":s.action}) }
+fn view(s:&Session)->Value { json!({"folderMode":s.folder_mode,"games":s.folders.iter().map(|g|g.view(&s.code)).collect::<Vec<_>>(),"scanWarnings":s.scan_warnings,"scannedTokens":s.scanned_tokens,"lastOperation":s.last_operation,"lastError":s.last_error,"game":s.snapshot.as_ref().map(|s|&s.info),"modName":s.mod_name,"modSha256":engine::hash(s.code.as_bytes()),"modBytes":s.code.len(),"canExport":s.result.is_some(),"resultName":s.result_name,"action":s.action}) }
 fn folder_snapshot(v:&Value)->Result<Snapshot,String> {
     let info=Inspection {title:v["title"].as_str().unwrap_or("Jeu RPG Maker").into(),engine:v["engine"].as_str().ok_or("Moteur absent.")?.into(),prefix:String::new(),source_name:v["name"].as_str().unwrap_or("Dossier").into(),kind:"folder".into(),status:String::new(),plugin_count:0,files:0,size:0,fingerprint:String::new(),recovery_needed:v["recoveryNeeded"].as_bool().unwrap_or(false)};
     let registry = v["registry"].as_str().ok_or("Liste de plugins absente.")?;
@@ -62,6 +63,11 @@ async fn job(app:AppHandle, request_id:String, operation:impl FnOnce(&AppHandle,
     }).await.map_err(|e|e.to_string())?
 }
 fn clear_result(s:&mut Session){if let Some(p)=s.result.take(){let _=std::fs::remove_file(p);}s.result_name.clear();}
+#[tauri::command]
+async fn diagnostic_output(app:AppHandle,action:String,report:String)->Result<(),String> {
+    if !matches!(action.as_str(),"copy"|"save") || report.len()>128*1024 {return Err("Rapport invalide.".into());}
+    tauri::async_runtime::spawn_blocking(move|| native(&app,"outputDiagnostic",json!({"action":action,"report":report})).map(|_|())).await.map_err(|e|e.to_string())?
+}
 #[tauri::command]
 async fn app_update(app: AppHandle, action: String, automatic: Option<bool>, wifi_only: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || native(&app, "updateApp", json!({"action":action,"automatic":automatic,"wifiOnly":wifi_only}))).await.map_err(|e|e.to_string())?
@@ -89,21 +95,23 @@ async fn scan_folders(app:AppHandle,request_id:String)->Result<Value,String>{job
     let data=native(app,"pick",json!({"kind":"folder"}))?;
     let games=data["games"].as_array().ok_or("Résultat d’analyse invalide.")?;
     s.scan_warnings=data["warnings"].as_array().map(|v|v.iter().filter_map(|e|e.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    s.scanned_tokens.clear();
     for (index,data) in games.iter().enumerate() {
         progress(app,&format!("Analyse · {} / {}",index+1,games.len()),10+(index*85/games.len().max(1))as u32);
         let mut inspected=if data["error"].is_string(){data.clone()}else{
             match native(app,"inspectFolder",json!({"token":data["token"]})){
                 Ok(value)=>value,
-                Err(error)=>json!({"title":data["title"],"error":error})
+                Err(error)=>json!({"title":data["title"],"engine":data["engine"],"error":error})
             }
         };
         inspected["token"]=data["token"].clone();inspected["path"]=data["path"].clone();
         let game=folders::FolderGame::from_scan(&inspected)?;
+        s.scanned_tokens.push(game.token.clone());
         if let Some(index)=s.folders.iter().position(|g|g.token==game.token){s.folders[index]=game;}
         else if s.folders.len()<500{s.folders.push(game);}
         else{s.scan_warnings.push("500 jeux maximum. Retirez des entrées avant de poursuivre.".into());break;}
     }
-    if games.is_empty(){s.scan_warnings.push("Aucun jeu RPG Maker détecté dans ce dossier.".into());}
+    if games.is_empty(){s.scan_warnings.push("Aucun moteur compatible détecté dans ce dossier.".into());}
     s.folder_mode=true;clear_result(s);
     progress(app,"Analyse terminée",100);Ok(view(s))
 }).await}
@@ -116,7 +124,7 @@ async fn refresh_folders(app:AppHandle,request_id:String)->Result<Value,String>{
             Ok(snapshot)=>{game.title=snapshot.info.title.clone();game.set_snapshot(snapshot);game.error=None;},
             Err(error)=>{game.error=Some(error);}
         }
-        game.result.clear();
+        game.result.clear();game.error_stage="scan";
     }
     s.scan_warnings.clear();progress(app,"Analyse terminée",100);Ok(view(s))
 }).await}
@@ -201,7 +209,7 @@ pub fn run() {
     let builder=tauri::Builder::default().manage(AppState::default());
     #[cfg(target_os="android")]
     let builder=builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("storage").setup(|app,api|{app.manage(Storage(api.register_android_plugin("fr.azk.rpgmtoolkit","StoragePlugin")?));Ok(())}).build());
-    builder.invoke_handler(tauri::generate_handler![app_update,get_state,select_game,select_mod,reset_mod,apply_mod,export_result,recover_game,scan_folders,refresh_folders,remove_folder,apply_folders,recover_folder,open_wolf])
+    builder.invoke_handler(tauri::generate_handler![diagnostic_output,app_update,get_state,select_game,select_mod,reset_mod,apply_mod,export_result,recover_game,scan_folders,refresh_folders,remove_folder,apply_folders,recover_folder,open_wolf])
         .run(tauri::generate_context!()).expect("Unable to start RPGM Toolkit");
 }
 

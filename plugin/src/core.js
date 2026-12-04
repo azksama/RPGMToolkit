@@ -4,7 +4,7 @@ function createToolkitRuntime(g, storage, store, onStorageError) {
     var host = g.ToolkitHost;
     var kinds = host ? host.kinds : ['variables', 'switches', 'items', 'weapons', 'armors', 'actors', 'skills', 'states', 'selfSwitches'];
     var cache = {}, history = [], redo = [], log = [], baseline = {}, session = null;
-    var prefs = { english: true, source: 'ja', favorites: {}, aliases: {}, settings: { language:'fr', fontSize:13, scrollbarWidth:24, pageSize:0, hotkey:'', showButton:true, safeTeleport:true, buttonX:0, buttonY:0, bottomClose:false, portrait:false, portraitPictures:true } };
+    var prefs = { english: true, source: 'ja', favorites: {}, aliases: {}, settings: { language:'fr', fontSize:13, scrollbarWidth:24, pageSize:0, hotkey:'', showButton:true, shortcuts:[], safeTeleport:true, buttonX:0, buttonY:0, bottomClose:false, portrait:false, portraitPictures:true } };
     prefs.travel = { places:[], last:null };
     var storageWarning = false, frozen = {}, hooks = [], writing = false;
     function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -65,6 +65,9 @@ function createToolkitRuntime(g, storage, store, onStorageError) {
         if ([18,24,32].indexOf(settings.scrollbarWidth) >= 0) prefs.settings.scrollbarWidth = settings.scrollbarWidth;
         if ([20,40,60,80].indexOf(settings.pageSize) >= 0) prefs.settings.pageSize = settings.pageSize;
         if (['F6','F7','F10'].indexOf(settings.hotkey) >= 0) prefs.settings.hotkey = settings.hotkey;
+        prefs.settings.shortcuts = (Array.isArray(settings.shortcuts) ? settings.shortcuts : []).filter(function(id,i,ids) {
+            return typeof id === 'string' && /^(editors|equipment|translations|resources|stats|teleport|party|history|settings|wolf-profile)$/.test(id) && ids.indexOf(id) === i;
+        });
         if (typeof settings.showButton === 'boolean') prefs.settings.showButton = settings.showButton;
         ['safeTeleport','bottomClose','portrait','portraitPictures'].forEach(function(k) { if (typeof settings[k] === 'boolean') prefs.settings[k] = settings[k]; });
         ['buttonX','buttonY'].forEach(function(k) { if (typeof settings[k] === 'number' && isFinite(settings[k])) prefs.settings[k] = Math.max(0, Math.min(100, settings[k])); });

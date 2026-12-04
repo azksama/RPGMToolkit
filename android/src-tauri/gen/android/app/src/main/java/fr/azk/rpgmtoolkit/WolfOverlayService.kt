@@ -11,6 +11,8 @@ import android.provider.Settings
 import android.util.AtomicFile
 import android.view.*
 import android.webkit.*
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -37,7 +39,10 @@ class WolfOverlayService : Service() {
     private lateinit var windows: WindowManager
     private lateinit var web: WebView
     private lateinit var panel: FrameLayout
-    private lateinit var bubble: TextView
+    private lateinit var bubble: LinearLayout
+    private lateinit var shortcuts: LinearLayout
+    private lateinit var shortcutScroll: ScrollView
+    private var shortcutItems = emptyList<Pair<String,String>>()
     private lateinit var buttonParams: WindowManager.LayoutParams
     private lateinit var webParams: WindowManager.LayoutParams
     private lateinit var storage: WolfStorage
@@ -101,15 +106,17 @@ class WolfOverlayService : Service() {
     private fun initialize() {
         val root=WolfSession.root ?: error("Dossier WOLF absent.")
         windows=getSystemService(WindowManager::class.java)
-        bubble=TextView(this).apply {
-            text="Toolbox";textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(229,235,244));setPadding(dp(12),0,dp(12),0)
-            contentDescription="Ouvrir WOLF Toolkit";background=GradientDrawable().apply {setColor(Color.rgb(39,48,64));cornerRadius=dp(8).toFloat();setStroke(dp(1),Color.rgb(104,133,176))}
-        }
+        bubble=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        val header=launcherButton("Toolbox").apply { contentDescription="Ouvrir WOLF Toolkit" }
+        bubble.addView(header,LinearLayout.LayoutParams(-1,dp(34)))
+        shortcuts=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        shortcutScroll=ScrollView(this).apply { addView(shortcuts);visibility=View.GONE }
+        bubble.addView(shortcutScroll,LinearLayout.LayoutParams(-1,0,1f))
         buttonParams=WindowManager.LayoutParams(dp(88),dp(34),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,android.graphics.PixelFormat.TRANSLUCENT).apply {gravity=Gravity.TOP or Gravity.LEFT;x=dp(8);y=dp(16)}
         windows.addView(bubble,buttonParams)
-        bubble.setOnClickListener { expand() }
+        header.setOnClickListener { expand() }
         var downX=0f;var downY=0f;var initialX=0;var initialY=0;var moved=false
-        bubble.setOnTouchListener { _,event ->
+        header.setOnTouchListener { _,event ->
             when(event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {downX=event.rawX;downY=event.rawY;initialX=buttonParams.x;initialY=buttonParams.y;moved=false}
                 MotionEvent.ACTION_MOVE -> {
@@ -118,7 +125,7 @@ class WolfOverlayService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if(moved) {positionX=100.0*buttonParams.x/maxX().coerceAtLeast(1);positionY=100.0*buttonParams.y/maxY().coerceAtLeast(1);javascript("window.ToolkitHost.position($positionX,$positionY)")}
-                    else bubble.performClick()
+                    else header.performClick()
                 }
             };true
         }
@@ -157,6 +164,7 @@ class WolfOverlayService : Service() {
                         if(loaded!="true")initializationFailed(IllegalStateException("Chargement de Toolbox impossible."))
                         else {
                             ready=true
+                            javascript("window.ToolkitHost.initialize()")
                             if(showWhenReady) {showWhenReady=false;expand()}
                             else if(expanded)javascript("window.ToolkitHost.show()")
                         }
@@ -185,16 +193,42 @@ class WolfOverlayService : Service() {
         web.loadUrl("https://appassets.androidplatform.net/assets/wolf/index.html")
     }
     private fun dp(value: Int)=(value*resources.displayMetrics.density).toInt()
-    private fun maxX()=(resources.displayMetrics.widthPixels-dp(88)).coerceAtLeast(0)
-    private fun maxY()=(resources.displayMetrics.heightPixels-dp(70)).coerceAtLeast(0)
+    private fun launcherButton(label: String)=TextView(this).apply {
+        text=label;textSize=12f;gravity=Gravity.CENTER;setTextColor(Color.rgb(229,235,244))
+        background=GradientDrawable().apply { setColor(Color.rgb(39,48,64));cornerRadius=dp(8).toFloat();setStroke(dp(1),Color.rgb(104,133,176)) }
+    }
+    private fun layoutLauncher() {
+        buttonParams.width=dp(if(shortcutItems.isEmpty()) 88 else 112)
+        buttonParams.height=(dp(34)+dp(34)*shortcutItems.size).coerceAtMost((resources.displayMetrics.heightPixels-dp(42)).coerceAtLeast(dp(34)))
+        buttonParams.x=(maxX()*positionX/100).toInt();buttonParams.y=(maxY()*positionY/100).toInt()
+        windows.updateViewLayout(bubble,buttonParams)
+    }
+    private fun setShortcuts(settings: JSONObject) {
+        val buttons=settings.optJSONArray("shortcutButtons")
+        val allowed=setOf("editors","equipment","translations","resources","stats","party","history","settings","wolf-profile")
+        val items=(0 until (buttons?.length() ?: 0)).mapNotNull { i ->
+            val item=buttons?.optJSONObject(i) ?: return@mapNotNull null
+            val id=item.optString("id")
+            if(id in allowed) id to item.optString("label").take(32) else null
+        }.distinctBy { it.first }
+        if(items==shortcutItems)return
+        shortcutItems=items;shortcuts.removeAllViews()
+        for((id,label) in items) {
+            val button=launcherButton(label).apply { setOnClickListener { expand(id) } }
+            shortcuts.addView(button,LinearLayout.LayoutParams(-1,dp(32)).apply { topMargin=dp(2) })
+        }
+        shortcutScroll.visibility=if(items.isEmpty()) View.GONE else View.VISIBLE
+    }
+    private fun maxX()=(resources.displayMetrics.widthPixels-buttonParams.width).coerceAtLeast(0)
+    private fun maxY()=(resources.displayMetrics.heightPixels-buttonParams.height-dp(36)).coerceAtLeast(0)
     private fun javascript(code: String) { if(::web.isInitialized)web.evaluateJavascript(code,null) }
-    private fun expand() {
+    private fun expand(section: String? = null) {
         if(!::web.isInitialized)return
         expanded=true;bubble.visibility=View.GONE
         webParams.width=WindowManager.LayoutParams.MATCH_PARENT;webParams.height=WindowManager.LayoutParams.MATCH_PARENT
         webParams.flags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         webParams.softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;windows.updateViewLayout(panel,webParams);ViewCompat.requestApplyInsets(panel);web.requestFocus()
-        if(ready)javascript("window.ToolkitHost.show()")
+        if(ready)javascript("window.ToolkitHost.show("+ (section?.let { JSONObject.quote(it) } ?: "null") +")")
     }
     private fun minimize() {
         if(!::web.isInitialized)return
@@ -203,7 +237,7 @@ class WolfOverlayService : Service() {
         webParams.width=1;webParams.height=1;webParams.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;windows.updateViewLayout(panel,webParams)
         bubble.visibility=if(showButton)View.VISIBLE else View.GONE
     }
-    override fun onConfigurationChanged(configuration: Configuration) { super.onConfigurationChanged(configuration);if(::windows.isInitialized){buttonParams.x=(maxX()*positionX/100).toInt();buttonParams.y=(maxY()*positionY/100).toInt();windows.updateViewLayout(bubble,buttonParams)} }
+    override fun onConfigurationChanged(configuration: Configuration) { super.onConfigurationChanged(configuration);if(::buttonParams.isInitialized)layoutLauncher() }
     override fun onDestroy() {
         running=false;active=null;handler.removeCallbacksAndMessages(null);io.shutdownNow();fileCallback?.onReceiveValue(null);fileCallback=null
         if(::windows.isInitialized) {if(::bubble.isInitialized && bubble.isAttachedToWindow)windows.removeView(bubble);if(::panel.isInitialized && panel.isAttachedToWindow)windows.removeView(panel);if(::web.isInitialized){web.removeJavascriptInterface("WolfNative");web.destroy()}}
@@ -249,7 +283,7 @@ class WolfOverlayService : Service() {
                 val notifications=getSystemService(NotificationManager::class.java).areNotificationsEnabled()
                 showButton=requested || !notifications
                 if(!requested && !notifications)javascript("window.ToolkitHost.error(\"Autorisez les notifications pour masquer Toolbox.\")")
-                positionX=settings.optDouble("buttonX",0.0).coerceIn(0.0,100.0);positionY=settings.optDouble("buttonY",0.0).coerceIn(0.0,100.0);buttonParams.x=(maxX()*positionX/100).toInt();buttonParams.y=(maxY()*positionY/100).toInt();windows.updateViewLayout(bubble,buttonParams);bubble.visibility=if(showButton && !expanded)View.VISIBLE else View.GONE
+                positionX=settings.optDouble("buttonX",0.0).coerceIn(0.0,100.0);positionY=settings.optDouble("buttonY",0.0).coerceIn(0.0,100.0);setShortcuts(settings);layoutLauncher();bubble.visibility=if(showButton && !expanded)View.VISIBLE else View.GONE
             }
         }
         @JavascriptInterface fun exportJson(name: String, text: String) {

@@ -1,6 +1,8 @@
 package fr.azk.rpgmtoolkit
 
 import android.app.Activity
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -27,10 +29,43 @@ import android.provider.DocumentsContract
 @InvokeArg class ApplyArgs { var token: String = ""; var registry: String = ""; var registryPath: String = ""; var plugin: String? = null; var expected: String = ""; var uninstall: Boolean = false }
 @InvokeArg class FolderArgs { var token: String = "" }
 @InvokeArg class UpdateArgs { var action: String = "status"; var automatic: Boolean? = null; var wifiOnly: Boolean? = null }
+@InvokeArg class DiagnosticArgs { var action: String = ""; var report: String = "" }
 @InvokeArg class ExportArgs { var path: String = ""; var name: String = "game-toolkit.zip" }
 
 @TauriPlugin
 class StoragePlugin(private val activity: Activity) : Plugin(activity) {
+    @Command fun outputDiagnostic(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(DiagnosticArgs::class.java)
+            require(args.report.length <= 128 * 1024)
+            when (args.action) {
+                "copy" -> {
+                    activity.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Diagnostic Toolkit", args.report))
+                    invoke.resolve()
+                }
+                "save" -> {
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TITLE, "rpgm-toolkit-diagnostic.txt")
+                    }
+                    startActivityForResult(invoke, intent, "savedDiagnostic")
+                }
+                else -> invoke.reject("Action invalide.")
+            }
+        } catch (_: Exception) { invoke.reject("Sortie du rapport indisponible.") }
+    }
+    @ActivityCallback fun savedDiagnostic(invoke: Invoke, result: ActivityResult) {
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) { invoke.reject("CANCELLED"); return }
+        background(invoke) {
+            val report = invoke.parseArgs(DiagnosticArgs::class.java).report
+            val stream = activity.contentResolver.openOutputStream(uri, "wt") ?: error("Écriture refusée.")
+            stream.use { it.write(report.toByteArray(Charsets.UTF_8)) }
+            JSObject()
+        }
+    }
     @Command fun updateApp(invoke: Invoke) {
         val args = invoke.parseArgs(UpdateArgs::class.java)
         background(invoke) {
@@ -112,7 +147,7 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
         val games = JSONArray()
         report.games.forEach { candidate ->
             val token = register(candidate.node)
-            val value = JSObject().put("title", candidate.node.name ?: "Jeu")
+            val value = JSObject().put("title", candidate.node.name ?: "Jeu").put("engine", candidate.engine)
             if (candidate.legacy && candidate.node.toolkitChild("Game.ini") == null) value.put("error", "Game.ini absent ou moteur 2000/2003 non pris en charge.")
             games.put(value.put("token", token).put("path", candidate.path))
         }
@@ -140,7 +175,8 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
             plugins.toolkitChild("RPGMToolkit.js")?.let { require(it.isFile && it.canWrite()) { "RPGMToolkit.js est en lecture seule." } }
         }
         val system = root.toolkitChild("data")?.toolkitChild("System.json") ?: error("Fichier requis absent : data/System.json")
-        JSONObject(text(system).removePrefix("\uFEFF"))
+        try { JSONObject(text(system).removePrefix("\uFEFF")) }
+        catch (_: org.json.JSONException) { error("System.json illisible.") }
         return if (mz != null) "MZ" else "MV"
     }
     private fun pending(root: DocumentFile): Pair<DocumentFile, JSONObject>? {

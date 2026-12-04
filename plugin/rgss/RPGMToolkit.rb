@@ -1,7 +1,7 @@
-# RPGM Toolkit 1.11.1 - RGSS1 / RGSS2 / RGSS3
+# RPGM Toolkit 1.12.0 - RGSS1 / RGSS2 / RGSS3
 # SPDX-License-Identifier: MIT
 module RPGMToolkit
-  VERSION = '1.11.1'
+  VERSION = '1.12.0'
   FILE = 'RPGMToolkit-settings.dat'
   DICTIONARY = 'RPGMToolkit-translations.tsv'
   CATEGORIES = [:variables, :switches, :self_switches, :items, :weapons, :armors, :actors, :skills, :states, :favorites]
@@ -35,8 +35,10 @@ module RPGMToolkit
     :stop=>['Arreter','Stop'], :source=>['Langue source','Source language'], :safe_teleport=>['Safe Teleport','Safe Teleport'],
     :save_place=>['Enregistrer ici','Save current location'], :last_location=>['Dernier emplacement','Last location'],
     :places=>['Emplacements','Locations'], :button_x=>['Position horizontale','Horizontal position'],
-    :button_y=>['Position verticale','Vertical position'], :bottom_close=>['Fermeture en bas a gauche','Close button at bottom left']
+    :button_y=>['Position verticale','Vertical position'], :shortcuts=>['Raccourcis sous Toolbox','Shortcuts below Toolbox'], :bottom_close=>['Fermeture en bas a gauche','Close button at bottom left']
   }
+  MODES = [:editors,:equipment,:translations,:god,:noclip,:resources,:stats,:teleport,:party,:history,:settings]
+  SHORTCUTS = MODES - [:god,:noclip]
   DESCRIPTIONS = {
     :equipment=>['Armes et armures par personnage','Weapons and armor by character'],
     :editors=>['Variables, objets, armes, armures','Variables, items, weapons, armor'],
@@ -61,7 +63,7 @@ module RPGMToolkit
     end
     def prefs
       return @prefs if @prefs
-      @prefs = {'language'=>'fr','english'=>false,'font'=>18,'rail'=>24,'rows'=>60,'launch'=>true,'aliases'=>{},'favorites'=>{},'source'=>'ja','safe_teleport'=>true,'button_x'=>0,'button_y'=>0,'bottom_close'=>false,'places'=>[],'last_location'=>[]}
+      @prefs = {'language'=>'fr','english'=>false,'font'=>18,'rail'=>24,'rows'=>60,'launch'=>true,'shortcuts'=>[],'aliases'=>{},'favorites'=>{},'source'=>'ja','safe_teleport'=>true,'button_x'=>0,'button_y'=>0,'bottom_close'=>false,'places'=>[],'last_location'=>[]}
       @prefs['revision']=0
       [preference_path,preference_path+'.bak',File.expand_path(FILE)].uniq.each do |path|
         begin
@@ -83,6 +85,7 @@ module RPGMToolkit
         end
         $game_system.instance_variable_set(:@rpgmtoolkit_preferences,@prefs)
       end
+      @prefs['shortcuts']=@prefs['shortcuts'].select { |id| SHORTCUTS.include?(id) }.uniq
       @prefs['places']=@prefs['places'].select { |p| valid_place?(p) }[0,100]
       @prefs['last_location']=[] unless valid_place?(@prefs['last_location'])
       ['button_x','button_y'].each { |k| @prefs[k]=[[@prefs[k].to_i,0].max,100].min }
@@ -404,19 +407,33 @@ module RPGMToolkit
       end
       frozen.values.each { |r,v| assign(r,v,false) unless [:variables,:switches,:self_switches].include?(r[0]) }
       flush_translations
-      @launcher ||= Sprite.new
-      @launcher.z=999998
-      unless @launcher.bitmap
-        @launcher.bitmap=Bitmap.new(100,30); @launcher.bitmap.fill_rect(0,0,100,30,Color.new(45,53,67,230)); @launcher.bitmap.font.size=18; @launcher.bitmap.draw_text(0,0,100,30,'Toolbox',1)
-      end
       width=Graphics.respond_to?(:width) ? Graphics.width : 640
       height=Graphics.respond_to?(:height) ? Graphics.height : 480
-      @launcher.x=6+[width-112,0].max*prefs['button_x']/100
-      @launcher.y=6+[height-42,0].max*prefs['button_y']/100
+      ids=prefs['shortcuts']
+      stride=[[32,(height-12)/(1+ids.size)].min,1].max
+      w=ids.empty? ? 100 : 138
+      h=(ids.size+1)*stride-2
+      signature=[ids,prefs['language'],stride]
+      @launcher ||= Sprite.new
+      if @launcher_signature!=signature
+        old=@launcher.bitmap
+        @launcher.bitmap=Bitmap.new(w,h); old.dispose if old && !old.disposed?
+        @launcher.z=999998; @launcher.bitmap.font.size=[18,stride-3].min
+        ([:home]+ids).each_with_index do |id,i|
+          y=i*stride; @launcher.bitmap.fill_rect(0,y,w,stride-2,Color.new(45,53,67,230))
+          @launcher.bitmap.draw_text(0,y,w,stride-2,id==:home ? 'Toolbox' : t(id),1)
+        end
+        @launcher_signature=signature
+      end
+      @launcher.x=6+[width-w-12,0].max*prefs['button_x']/100
+      @launcher.y=6+[height-h-12,0].max*prefs['button_y']/100
       @launcher.visible=prefs['launch']
-      hot=Input.const_defined?('F6') && Input.trigger?(Input.const_get('F6'))
-      click=mouse_trigger? && mouse_x>=@launcher.x && mouse_x<@launcher.x+100 && mouse_y>=@launcher.y && mouse_y<@launcher.y+30 && prefs['launch']
-      open if hot || click
+      if Input.const_defined?('F6') && Input.trigger?(Input.const_get('F6'))
+        open
+      elsif prefs['launch'] && mouse_trigger? && mouse_x>=@launcher.x && mouse_x<@launcher.x+w
+        y=mouse_y-@launcher.y
+        open(y<stride ? :home : ids[y/stride-1]) if y>=0 && y<h && y%stride<stride-2
+      end
     rescue StandardError => e
       @last_error=e.message
     end
@@ -424,13 +441,14 @@ module RPGMToolkit
     def mouse_y; Input.respond_to?(:mouse_y) ? Input.mouse_y : -1; end
     def mouse_down?; Input.const_defined?('MOUSELEFT') && Input.press?(Input.const_get('MOUSELEFT')); end
     def mouse_trigger?; Input.const_defined?('MOUSELEFT') && Input.trigger?(Input.const_get('MOUSELEFT')); end
-    def open
+    def open(section=:home)
       return unless available? && !@busy
-      @busy=true; @launcher.visible=false if @launcher
-      UI.new.run
-    ensure
-      @busy=false
-      Input.update
+      begin
+        @busy=true; @launcher.visible=false if @launcher
+        ui=UI.new; ui.mode(section) if SHORTCUTS.include?(section); ui.run
+      ensure
+        @busy=false; Input.update
+      end
     end
     def save_game
       return if battle?
@@ -641,6 +659,7 @@ module RPGMToolkit
     def scroll(n); @scroll=[[@scroll+n*32,0].max,@max_scroll].min; end
     def back
       if @modal then @modal=nil; @filtered=nil
+      elsif @mode==:shortcuts then mode(:settings)
       elsif @mode==:gear_item then mode(:gear_choices)
       elsif @mode==:gear_choices then mode(:equipment)
       elsif @mode==:home then @done=true
@@ -675,7 +694,7 @@ module RPGMToolkit
       @b.fill_rect(@w-width+4,y,width-8,height,color([155,177,207]))
     end
     def draw_home
-      [:editors,:equipment,:translations,:god,:noclip,:resources,:stats,:teleport,:party,:history,:settings].each do |m|
+      MODES.each do |m|
         title=t(m); title+='   '+((m==:god ? RPGMToolkit.god : RPGMToolkit.noclip) ? '[ON]' : '[OFF]') if [:god,:noclip].include?(m)
         row(title,DESCRIPTIONS[m][RPGMToolkit.prefs['language']=='en' ? 1 : 0]) do
           if m==:god then RPGMToolkit.god=!RPGMToolkit.god
@@ -887,7 +906,16 @@ module RPGMToolkit
         row(t(:delete)) { prompt(t(:delete),'') { |s| raise 'OK' unless s=='OK'; RPGMToolkit.stop_translation; RPGMToolkit.prefs['aliases']={}; File.delete(DICTIONARY) if File.exist?(DICTIONARY); RPGMToolkit.persist } }
         row(t(:search)+': '+@query) { prompt(t(:search),@query) { |s| @query=s; @scroll=0 } }
         RPGMToolkit.records(@category).each { |r| next unless (r[1].to_s+' '+r[2].downcase).include?(@query.downcase); row(r[1].to_s+' '+RPGMToolkit.name(r)) { prompt('English',RPGMToolkit.name(r)) { |s| RPGMToolkit.prefs['aliases'][RPGMToolkit.key(r)]=[r[2],s]; RPGMToolkit.persist } } }
+      when :shortcuts
+        ids=RPGMToolkit.prefs['shortcuts']
+        SHORTCUTS.each do |id|
+          row(t(id)+(ids.include?(id) ? '   [ON]' : '   [OFF]')) do
+            RPGMToolkit.prefs['shortcuts']=ids.include?(id) ? ids-[id] : ids+[id]
+            RPGMToolkit.persist
+          end
+        end
       when :settings
+        row(t(:shortcuts)) { mode(:shortcuts) }
         ['button_x','button_y'].each { |k| row(t(k.to_sym)+': '+RPGMToolkit.prefs[k].to_s+'%') { prompt(t(k.to_sym),RPGMToolkit.prefs[k]) { |v| n=Integer(v); raise '0-100' unless n>=0 && n<=100; RPGMToolkit.prefs[k]=n; RPGMToolkit.persist } } }
         row(t(:bottom_close)+': '+(RPGMToolkit.prefs['bottom_close'] ? '[ON]' : '[OFF]')) { RPGMToolkit.prefs['bottom_close']=!RPGMToolkit.prefs['bottom_close']; RPGMToolkit.persist }
         row(t(:language)+': '+RPGMToolkit.prefs['language']) { RPGMToolkit.prefs['language']=RPGMToolkit.prefs['language']=='fr' ? 'en' : 'fr'; RPGMToolkit.persist }

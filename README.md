@@ -1,10 +1,12 @@
 # RPGM Toolkit
 
-Mod intégré pour RPG Maker XP, VX, VX Ace, MV et MZ, éditeur WOLF pour Winlator et installateur Android **Rust + Tauri 2**, version **1.11.1**.
+Mod intégré pour RPG Maker XP, VX, VX Ace, MV et MZ, éditeur WOLF pour Winlator et installateur Android **Rust + Tauri 2**, version **1.12.0**.
 
-La 1.11.1 ajoute **Équipements → Forcer le retrait** et conserve les traductions, les destinations et les réglages après relance. Depuis la 1.10.0, ouvrez **Réglages → Application → Vérifier**, puis mettez le mod à jour dans le dossier du jeu. [Notes de version](https://github.com/azksama/RPGMToolkit/releases/tag/v1.11.1).
+Dans **Toolbox → Paramètres → Raccourcis sous Toolbox**, cochez les menus à afficher directement dans le jeu. Les choix sont conservés par jeu. WOLF propose les sections disponibles dans son profil.
 
-**Installation Android.** Sur l’émulateur Google Play, la 1.11.0 a téléchargé automatiquement la 1.11.1. Play Protect a autorisé l’installation après analyse et Android a confirmé la mise à jour. [Résultat du test](android/VALIDATION.md#validation-1111).
+Dans l’installateur, **Diagnostic** ouvre le motif d’un refus. **Activité → Diagnostics d’installation** regroupe les problèmes récents. Le rapport copiable et son export texte contiennent l’étape, le moteur détecté et une cause technique. Le titre du jeu, le dossier et les messages système bruts sont exclus.
+
+La version 1.12.0 accepte aussi les registres de scripts RGSS à colonnes supplémentaires et à identifiants personnalisés. Pour la recevoir, ouvrez **Réglages → Application → Vérifier**, puis actualisez le mod dans les dossiers de jeux. [Version 1.12.0](https://github.com/azksama/RPGMToolkit/releases/tag/v1.12.0).
 
 Le [guide WOLF](wolf/README.md) décrit le menu flottant, les profils d’objets/HP/stats et les formats pris en charge. Les dossiers RPG Maker peuvent contenir directement `js/` et `data/`, sans `www/`, ou se trouver dans des sous-dossiers comme `Data/`.
 

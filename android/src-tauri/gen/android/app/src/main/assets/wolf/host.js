@@ -248,7 +248,8 @@
         visible:function(records){if(document.querySelector('.rt-modal:not([hidden]) .wolf-profile-list'))return;visible=dedupe(records);if(active && !flight && !queue.length)read(visible.filter(function(e){return !own(values,e.index);}));},
         attach:function(value){api=value;},
         close:function(){active=false;visible=[];g.WolfSelect.close();g.WolfNative.close();},
-        show:function(){active=true;api.open();read(visible);},
+        initialize:function(){api.initialize();},
+        show:function(section){active=true;api.open(section);read(visible);},
         back:function(){g.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));g.dispatchEvent(new KeyboardEvent('keyup',{key:'Escape',bubbles:true}));},
         answer:function(answer){
             if(!flight || flight.id!==answer.id)return;
@@ -271,7 +272,8 @@
             }catch(e){current.reject(e);}
         },
         error:function(text){message(text,true);},
-        settings:function(settings){g.WolfNative.settings(JSON.stringify(settings));},
+        settings:function(settings){var nativeSettings=Object.assign({},settings,{shortcutButtons:api.shortcutButtons()});
+            g.WolfNative.settings(JSON.stringify(nativeSettings));},
         position:function(x,y){var runtime=api.runtime();if(!runtime)return;runtime.prefs.settings.buttonX=x;runtime.prefs.settings.buttonY=y;runtime.savePrefs();},
         tools:function(){return {state:function(){return {god:godActive,noclip:state.noclip};},tick:function(){}};},
         modes:function(entries){

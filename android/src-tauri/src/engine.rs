@@ -35,7 +35,7 @@ fn parse_registry(text: &str) -> Result<(String, Vec<Value>, String), String> {
     literal_depth(&captures[2])?;
     let entries: Vec<Value> = match serde_json::from_str(&captures[2]) {
         Ok(entries) => entries,
-        Err(_) => json5::from_str(&captures[2]).map_err(|e| format!("Liste de plugins illisible : {e}"))?,
+        Err(_) => json5::from_str(&captures[2]).map_err(|_| "Liste de plugins illisible.")?,
     };
     if entries.iter().any(|entry| entry.get("name").and_then(Value::as_str).is_none()) { return Err("Une entrée de plugins.js est invalide.".into()); }
     if entries.iter().filter(|e| e["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("RPGMToolkit"))).count() > 1 { return Err("Plusieurs entrées RPGMToolkit existent. Corrigez le doublon avant de continuer.".into()); }

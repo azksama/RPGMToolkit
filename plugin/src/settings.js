@@ -1,4 +1,5 @@
 var toolkitEnglish = {
+    'Raccourcis sous Toolbox':'Shortcuts below Toolbox',
     'Forcer le retrait':'Force unequip','Échec de l’enregistrement des préférences du jeu.':'Could not save Toolkit preferences for this game.',
     'Équipements':'Equipment','Armes et armures par personnage':'Weapons and armor by party member',
     'Emplacements équipés':'Equipment slots','Emplacement d’arme':'Weapon slot','Emplacement d’armure':'Armor slot',
@@ -106,6 +107,9 @@ function renderSettings() {
     $('.rt-modal-content').innerHTML = settingsSelect('Langue','language',[['fr','Français'],['en','English']])+settingsSelect('Taille du texte','fontSize',[[12,'12 px'],[13,'13 px'],[15,'15 px'],[17,'17 px']])+settingsSelect('Barre de défilement','scrollbarWidth',[[18,'18 px'],[24,'24 px'],[32,'32 px']])+settingsSelect('Lignes par page','pageSize',[[20,20],[40,40],[60,60],[80,80]])+settingsSelect('Raccourci','hotkey',[['F6','F6'],['F7','F7'],['F10','F10']])+'<label class="rt-toggle"><span>Bouton Toolbox</span><input type="checkbox" role="switch" data-setting="showButton"><span class="rt-toggle-track" aria-hidden="true"></span></label>';
     $('.rt-modal-content').innerHTML += '<label class="rt-field"><span>Position horizontale</span><input type="range" min="0" max="100" step="1" data-setting="buttonX"></label><label class="rt-field"><span>Position verticale</span><input type="range" min="0" max="100" step="1" data-setting="buttonY"></label><label class="rt-toggle"><span>Fermeture en bas à gauche</span><input type="checkbox" role="switch" data-setting="bottomClose"><span class="rt-toggle-track" aria-hidden="true"></span></label>';
     if(portraitMode && portraitMode.supported())$('.rt-modal-content').innerHTML='<label class="rt-toggle"><span>Portrait plein écran</span><input type="checkbox" role="switch" data-setting="portrait"><span class="rt-toggle-track" aria-hidden="true"></span></label><label class="rt-toggle"><span>Portraits en bas</span><input type="checkbox" role="switch" data-setting="portraitPictures"><span class="rt-toggle-track" aria-hidden="true"></span></label>'+$('.rt-modal-content').innerHTML;
+    $('.rt-modal-content').insertAdjacentHTML('beforeend','<fieldset class="rt-shortcut-settings"><legend>Raccourcis sous Toolbox</legend>'+shortcutModes().map(function(mode){
+        return '<label class="rt-toggle"><span>'+esc(mode[1])+'</span><input type="checkbox" data-shortcut="'+mode[0]+'"'+(runtime.prefs.settings.shortcuts.indexOf(mode[0])>=0?' checked':'')+'><span class="rt-toggle-track" aria-hidden="true"></span></label>';
+    }).join('')+'</fieldset>');
     var settings=runtime.prefs.settings;
     Array.prototype.forEach.call(root.querySelectorAll('[data-setting]'),function(el){var key=el.getAttribute('data-setting');if(el.type==='checkbox')el.checked=!!settings[key];else el.value=(key==='buttonX'||key==='buttonY')?settings[key]:settings[key]||(key==='pageSize'?pageSize:hotkey);});
 }
@@ -116,12 +120,18 @@ function applySettings() {
     root.style.setProperty('--rt-font-size',settings.fontSize+'px');root.style.setProperty('--rt-scrollbar-width',settings.scrollbarWidth+'px');
     if(launch){launch.setAttribute('aria-label',(settings.language==='en'?'Open Toolbox':'Ouvrir Toolbox')+' ('+hotkey+')');launch.textContent='Toolbox · '+hotkey;launch.hidden=opened||!settings.showButton||!allowed();}
     root.classList.toggle('rt-close-recall',settings.bottomClose);
-    positionLauncher(); var recall=$('.rt-bottom-close'); if(recall)recall.hidden=!settings.bottomClose;
+    refreshLauncherShortcuts();positionLauncher(); var recall=$('.rt-bottom-close'); if(recall)recall.hidden=!settings.bottomClose;
     if (toolkitHost) toolkitHost.settings(settings);
     localizeToolkit();fitToolboxModal();if(typeof refreshToolkitScroll==='function')refreshToolkitScroll();
 }
 function installSettings() {
     root.addEventListener('change',function(event){
+        var shortcut=event.target.getAttribute('data-shortcut');
+        if(shortcut && shortcutModes().some(function(m){return m[0]===shortcut;})){
+            var ids=runtime.prefs.settings.shortcuts.filter(function(id){return id!==shortcut;});
+            if(event.target.checked)ids.push(shortcut);
+            runtime.prefs.settings.shortcuts=ids;runtime.savePrefs();applySettings();return;
+        }
         var key=event.target.getAttribute('data-setting');if(!key)return;
         if(key==='portrait'){try{portraitMode.request(event.target.checked);closeToolkit();}catch(e){event.target.checked=runtime.prefs.settings.portrait;say(e.message,true);}return;}
         var value=event.target.type==='checkbox'?event.target.checked:event.target.value;
@@ -136,7 +146,19 @@ function installSettings() {
 function positionLauncher() {
     if(!launch||!runtime)return;
     var s=runtime.prefs.settings, v=g.visualViewport, w=v?v.width:g.innerWidth, h=v?v.height:g.innerHeight;
-    launch.style.right='auto';launch.style.bottom='auto';
-    launch.style.left=((v?v.offsetLeft:0)+8+Math.max(0,w-(launch.offsetWidth||140)-16)*s.buttonX/100)+'px';
-    launch.style.top=((v?v.offsetTop:0)+8+Math.max(0,h-(launch.offsetHeight||34)-16)*s.buttonY/100)+'px';
+    var stack=launch.parentElement;
+    stack.style.maxHeight=Math.max(32,h-16)+'px';
+    stack.style.left=((v?v.offsetLeft:0)+8+Math.max(0,w-(stack.offsetWidth||140)-16)*s.buttonX/100)+'px';
+    stack.style.top=((v?v.offsetTop:0)+8+Math.max(0,h-(stack.offsetHeight||34)-16)*s.buttonY/100)+'px';
+}
+function refreshLauncherShortcuts() {
+    if(!launch||!runtime)return;
+    var list=launch.nextElementSibling, settings=runtime.prefs.settings;
+    var signature=settings.language+'|'+settings.shortcuts.join('|');
+    if(list._rtSignature===signature)return;
+    list._rtSignature=signature;
+    list.innerHTML=selectedShortcuts(settings).map(function(mode){
+        var label=settings.language==='en'?translateToolkitText(mode[1]):mode[1];
+        return '<button type="button" data-launch-mode="'+mode[0]+'">'+esc(label)+'</button>';
+    }).join('');
 }

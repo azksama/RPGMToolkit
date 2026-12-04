@@ -180,3 +180,11 @@
  .rt .rt-select { gap:3px; }
  .rt .rt-bulkbar { flex-wrap:wrap; }
 }
+
+.rt-launch-stack { position:fixed; z-index:2147483000; top:8px; left:8px; display:flex; flex-direction:column; align-items:stretch; max-width:calc(100vw - 16px); pointer-events:none; }
+.rt-launch-stack .rt-launch { position:static; flex:none; pointer-events:auto; text-align:center; }
+.rt-launch-shortcuts { display:flex; flex-direction:column; gap:3px; margin-top:3px; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; pointer-events:auto; min-height:0; }
+.rt-launch-shortcuts:empty,.rt-launch[hidden]+.rt-launch-shortcuts { display:none; }
+.rt-launch-shortcuts button { font:12px/1.3 system-ui,sans-serif; flex:none; color:#f0f3f8; background:#283044; border:1px solid #71829f; border-radius:5px; padding:5px 8px; cursor:pointer; }
+.rt-shortcut-settings { min-width:0; margin:14px 0 0; border:0; padding:0; }
+.rt-shortcut-settings legend { font-weight:650; }

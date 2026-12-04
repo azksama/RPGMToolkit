@@ -32,9 +32,7 @@ function installToolboxUI() {
     });
     if (g.MutationObserver) new g.MutationObserver(fitToolboxModal).observe($('.rt-modal'),{childList:true,subtree:true,characterData:true});
 }
-function showToolboxHome() {
-    closeModal(); toolboxHome = true; root.classList.add('rt-home-open');
-    var state = gameTools.state();
+function toolboxModes() {
     var entries = [
         ['editors','Éditeurs','Variables, objets, armes, armures…'],
         ['equipment','Équipements','Armes et armures par personnage'],
@@ -48,7 +46,19 @@ function showToolboxHome() {
         ['history','Historique','Annuler ou rétablir une modification'],
         ['settings','Paramètres','Langue, affichage et raccourcis']
     ];
-    if (toolkitHost) entries = toolkitHost.modes(entries);
+    return toolkitHost ? toolkitHost.modes(entries) : entries;
+}
+function shortcutModes() {
+    return toolboxModes().filter(function(e) { return e[0] !== 'god' && e[0] !== 'noclip'; });
+}
+function selectedShortcuts(settings) {
+    var modes = shortcutModes();
+    return settings.shortcuts.map(function(id) { return modes.filter(function(e) { return e[0] === id; })[0]; }).filter(Boolean);
+}
+function showToolboxHome() {
+    closeModal(); toolboxHome = true; root.classList.add('rt-home-open');
+    var state = gameTools.state();
+    var entries = toolboxModes();
     $('.rt-home-content').innerHTML = entries.map(function(e) {
         var toggle = e[0] === 'god' || e[0] === 'noclip';
         return '<button type="button" data-action="tool-'+e[0]+'"'+(toggle ? ' role="switch" aria-checked="'+state[e[0]]+'" aria-label="'+e[1]+'"' : '')+'><strong>'+e[1]+'</strong><span>'+e[2]+'</span>'+(toggle ? '<b class="rt-toggle-track" aria-hidden="true"></b>' : '<b aria-hidden="true">›</b>')+'</button>';

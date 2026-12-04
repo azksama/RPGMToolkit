@@ -1,3 +1,11 @@
+# Validation 1.12.0
+
+Sur Android Emulator Google Play API 36.1, la 1.11.1 a refusé deux jeux de test VX Ace avec le même message « Entrée de script invalide ». La 1.12.0 en a installé un et a identifié le champ de code illisible de la deuxième section de l’autre. Ruby a relu le registre installé et confirmé la conservation des sections originales, de leur code, des métadonnées et des références partagées.
+
+Le rapport affiché et le fichier texte enregistré via le sélecteur Android sont identiques. Le texte recollé depuis le presse-papiers contient le même rapport. Les noms témoins du jeu, de la racine, des sous-dossiers et du script sont absents. Les tests de l’interface couvrent aussi les refus en ZIP, les avertissements d’analyse et les échecs de mise à jour par lot, avec relecture du journal après relance.
+
+Trois tests d’instrumentation Android exercent la WebView avec le mod embarqué, dont l’ajout de Téléportation, sa restauration depuis un autre port après relance et son retrait. Les tests du mod couvrent également les raccourcis RGSS et les sections WOLF. Ces essais utilisent des jeux de test.
+
 # Validation 1.11.1
 
 30 novembre 2026. Sur Android Emulator Google Play API 36.1, deux tests d’instrumentation exercent le module embarqué dans une WebView.

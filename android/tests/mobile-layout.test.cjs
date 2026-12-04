@@ -39,7 +39,8 @@ test('compact mobile layouts: swipe list, inline actions, bulk editing, modals a
    await page.getByRole('button',{name:'Annuler',exact:true}).click();
    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'installer overflow '+width);
    const nav=await page.locator('.bottom-nav').boundingBox();assert(nav.y+nav.height<=height+1);
-   await page.getByRole('button',{name:'Guide',exact:true}).click();
+   await page.locator('.bottom-nav').getByRole('button',{name:'Réglages',exact:true}).click();
+   assert(await page.getByRole('heading',{name:'Aide'}).isVisible());
    assert(await page.evaluate(()=>scrollY===0));
    await page.goto(base+'/plugin/demo/index.html');
    await page.getByRole('button',{name:'Ouvrir le panneau · F6'}).click();

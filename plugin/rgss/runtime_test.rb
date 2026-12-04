@@ -280,6 +280,18 @@ Dir.mktmpdir('rgss-test') do |dir|
   RPGMToolkit.instance_variable_set(:@prefs,nil)
   RPGMToolkit.prefs['language']='en'
   RPGMToolkit.persist
+  ui=RPGMToolkit::UI.new
+  ui.mode(:shortcuts)
+  ui.draw
+  click=ui.instance_variable_get(:@buttons)[1][4]
+  click.call
+  check(RPGMToolkit.prefs['shortcuts']==[:editors],'pin first section')
+  ui.draw; ui.instance_variable_get(:@buttons)[1][4].call
+  check(RPGMToolkit.prefs['shortcuts'].empty?,'unpin first section')
+  RPGMToolkit.prefs['shortcuts']=[:teleport]
+  RPGMToolkit.persist
+  RPGMToolkit.instance_variable_set(:@prefs,nil)
+  check(RPGMToolkit.prefs['shortcuts']==[:teleport],'restore pinned teleport')
   saved_system=Marshal.dump($game_system)
   file=RPGMToolkit.preference_path
   check(File.file?(file+'.bak'),'previous preferences kept')
